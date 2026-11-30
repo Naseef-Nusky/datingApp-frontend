@@ -29,6 +29,10 @@ export function useInsufficientCreditsHandler() {
   /** API / socket payload: subscription required vs insufficient credits. */
   const handleCallAccessDenied = (payload = {}) => {
     const code = String(payload.code || '').toUpperCase();
+    // AI companions never take live calls — do not open upgrade/refill for this.
+    if (code === 'AI_COMPANION_NO_CALL') {
+      return false;
+    }
     if (code === 'SUBSCRIPTION_REQUIRED') {
       openUpgradeModal();
       return true;
