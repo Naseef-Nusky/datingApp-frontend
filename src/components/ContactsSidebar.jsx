@@ -139,7 +139,13 @@ const ContactsSidebar = ({
                         </span>
                       )}
                     </div>
-                    <p className={`text-sm truncate ${isCallMessage ? 'text-gray-500 italic' : 'text-gray-600'}`}>
+                    <p
+                      className={`text-sm ${
+                        contact.messageLocked
+                          ? 'whitespace-pre-wrap break-words'
+                          : 'truncate'
+                      } ${isCallMessage ? 'text-gray-500 italic' : 'text-gray-600'}`}
+                    >
                       {typingUsers.has(String(contact.id)) ? (
                         <span className="text-gray-500 italic">{t('sidebar.typing')}</span>
                       ) : contact.giftFromThem ? (
@@ -149,8 +155,14 @@ const ContactsSidebar = ({
                         </span>
                       ) : contact.messageLocked ? (
                         <span
-                          className="inline-block max-w-full truncate select-none"
-                          style={{ filter: 'blur(4px)', userSelect: 'none' }}
+                          className="block w-full select-none whitespace-pre-wrap break-words"
+                          style={{
+                            filter: 'blur(4px)',
+                            userSelect: 'none',
+                            padding: '4px 2px',
+                            margin: '-4px -2px',
+                            overflow: 'visible',
+                          }}
                           aria-hidden
                         >
                           {contact.message || t('sidebar.noMessagesYet')}

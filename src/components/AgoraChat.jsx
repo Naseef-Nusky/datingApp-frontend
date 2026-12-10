@@ -1646,11 +1646,17 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
         <button
           type="button"
           onClick={() => openUpgradeModal()}
-          className="text-left w-full focus:outline-none"
+          className="text-left w-full focus:outline-none overflow-visible"
         >
           <p
-            className="text-sm leading-relaxed select-none pointer-events-none text-gray-800"
-            style={{ filter: 'blur(6px)', userSelect: 'none' }}
+            className="text-sm leading-relaxed select-none pointer-events-none text-gray-800 whitespace-pre-wrap break-words"
+            style={{
+              filter: 'blur(6px)',
+              userSelect: 'none',
+              padding: '6px 4px',
+              margin: '-6px -4px',
+              overflow: 'visible',
+            }}
             aria-hidden
           >
             {displayText || msg.text || 'This message is locked until you upgrade'}
