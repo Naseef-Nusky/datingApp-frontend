@@ -147,6 +147,14 @@ const ContactsSidebar = ({
                           <FaGift className="text-gray-400 flex-shrink-0" />
                           {t('sidebar.receivedGift')}
                         </span>
+                      ) : contact.messageLocked ? (
+                        <span
+                          className="inline-block max-w-full truncate select-none"
+                          style={{ filter: 'blur(4px)', userSelect: 'none' }}
+                          aria-hidden
+                        >
+                          {contact.message || t('sidebar.noMessagesYet')}
+                        </span>
                       ) : (
                         contact.message || t('sidebar.noMessagesYet')
                       )}

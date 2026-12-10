@@ -119,11 +119,20 @@ export function mapConversationsToContacts(conversations, { myUserId, t, callReq
         return null;
       }
 
+      const previewLocked =
+        !useCall &&
+        Boolean(
+          conv.previewLocked ||
+            rawLastMsg?.contentLocked ||
+            rawLastMsg?.receivedChatLocked
+        );
+
       return {
         id: userId,
         name: contactName,
         type: null,
         message: lastMessage,
+        messageLocked: previewLocked,
         unreadCount: conv.unreadCount || 0,
         avatar,
         lastMessageAt,

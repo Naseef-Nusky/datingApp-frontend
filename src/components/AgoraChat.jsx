@@ -1649,11 +1649,11 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
           className="text-left w-full focus:outline-none"
         >
           <p
-            className="text-sm leading-relaxed select-none pointer-events-none"
-            style={{ filter: 'blur(5px)', userSelect: 'none' }}
+            className="text-sm leading-relaxed select-none pointer-events-none text-gray-800"
+            style={{ filter: 'blur(6px)', userSelect: 'none' }}
             aria-hidden
           >
-            {displayText || msg.text || '████████████████████████'}
+            {displayText || msg.text || 'This message is locked until you upgrade'}
           </p>
         </button>
       );
