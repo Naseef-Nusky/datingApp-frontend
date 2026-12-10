@@ -13,7 +13,7 @@ import {
   enrichChatRequestsWithProfiles,
   acceptChatRequestAndNavigate,
 } from '../utils/chatRequests';
-import { getLastMessagePreview } from '../utils/lastMessagePreview';
+import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
 
 const Inbox = () => {
   const navigate = useNavigate();
@@ -242,62 +242,8 @@ const Inbox = () => {
 
   const fetchContacts = async () => {
     try {
-      const response = await axios.get('/api/messages/conversations');
-      if (response.data && Array.isArray(response.data)) {
-        const contactsList = response.data.map((conv) => {
-          const otherUser = conv.user || {};
-          const profile = otherUser?.profile || {};
-          
-          let contactName = 'Unknown';
-          if (profile?.firstName) {
-            contactName = profile.firstName;
-            if (profile.lastName) {
-              contactName += ` ${profile.lastName}`;
-            }
-          } else if (otherUser?.email) {
-            contactName = otherUser.email.split('@')[0];
-          }
-          
-          let avatar = null;
-          if (profile?.photos && Array.isArray(profile.photos) && profile.photos.length > 0) {
-            avatar = profile.photos[0]?.url || null;
-          }
-          
-          const lastMsg = conv.lastMessage;
-          const lastMsgSender = lastMsg?.sender ?? lastMsg?.sender_id;
-          const contactId = conv.userId || otherUser?.id;
-          const giftFromThem = lastMsg?.messageType === 'gift' && lastMsgSender === contactId;
-          const lastMessage = getLastMessagePreview(lastMsg, {
-            t,
-            myUserId: user?.id,
-            otherUserId: contactId,
-          });
-          if (lastMessage === null) return null;
-
-          return {
-            id: contactId,
-            name: contactName,
-            type: null,
-            message: lastMessage,
-            unreadCount: conv.unreadCount || 0,
-            avatar: avatar,
-            lastMessageAt: conv.lastMessage?.createdAt || conv.lastMessage?.created_at || conv.lastMessageAt,
-            giftFromThem: !!giftFromThem,
-          };
-        }).filter(Boolean);
-        
-        const filtered = contactsList.filter(
-          (c) => c.lastMessageAt || (c.message && c.message !== t('sidebar.noMessagesYet'))
-        );
-        
-        filtered.sort((a, b) => {
-          const dateA = a.lastMessageAt ? new Date(a.lastMessageAt) : new Date(0);
-          const dateB = b.lastMessageAt ? new Date(b.lastMessageAt) : new Date(0);
-          return dateB - dateA;
-        });
-        
-        setContacts(filtered);
-      }
+      const contactsList = await loadContactsSidebarData({ myUserId: user?.id, t });
+      setContacts(contactsList);
     } catch (error) {
       console.error('Error fetching contacts:', error);
       setContacts([]);

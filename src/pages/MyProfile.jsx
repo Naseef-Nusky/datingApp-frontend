@@ -16,6 +16,7 @@ import {
   enrichChatRequestsWithProfiles,
   acceptChatRequestAndNavigate,
 } from '../utils/chatRequests';
+import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
 
 const MyProfile = () => {
   const { user, fetchUser } = useAuth();
@@ -725,96 +726,10 @@ const MyProfile = () => {
 
   const fetchContacts = async () => {
     try {
-      // Fetch conversations/chats from API
-      const response = await axios.get('/api/messages/conversations');
-      
-      if (response.data && Array.isArray(response.data)) {
-        const contactsList = response.data.map((conv) => {
-          const otherUser = conv.user || {};
-          const profile = otherUser?.profile || {};
-          
-          // Get name from profile or email
-          let contactName = 'Unknown';
-          if (profile?.firstName) {
-            contactName = profile.firstName;
-            if (profile.lastName) {
-              contactName += ` ${profile.lastName}`;
-            }
-          } else if (otherUser?.email) {
-            contactName = otherUser.email.split('@')[0];
-          }
-          
-          // Get avatar from profile photos
-          let avatar = null;
-          if (profile?.photos && Array.isArray(profile.photos) && profile.photos.length > 0) {
-            avatar = profile.photos[0]?.url || null;
-          }
-          
-          // Get last message content
-          let lastMessage = 'No messages yet';
-          if (conv.lastMessage) {
-            if (typeof conv.lastMessage === 'object') {
-              lastMessage = conv.lastMessage.content || conv.lastMessage.message || lastMessage;
-            } else {
-              lastMessage = conv.lastMessage;
-            }
-          }
-          
-          const lastMsg = conv.lastMessage;
-          const lastMsgSender = lastMsg?.sender ?? lastMsg?.sender_id;
-          const giftFromThem = lastMsg?.messageType === 'gift' && lastMsgSender === (conv.userId || otherUser?.id);
-          const lowerLastMessage =
-            typeof lastMessage === 'string' ? lastMessage.toLowerCase().trim() : '';
-          if (lastMsg?.messageType === 'gift') {
-            lastMessage = giftFromThem ? 'Received a gift' : 'You sent a gift';
-          }
-          if (
-            lowerLastMessage.includes('removed you from my contacts') &&
-            lastMsgSender === user?.id
-          ) {
-            // Hide this contact – you removed them
-            return null;
-          }
-          if (
-            lowerLastMessage.includes('added you to my contacts') &&
-            lastMsgSender === user?.id
-          ) {
-            lastMessage = 'Added to my contacts';
-          }
-          
-          return {
-            id: conv.userId || otherUser?.id,
-            name: contactName,
-            type: null,
-            message: lastMessage,
-            unreadCount: conv.unreadCount || 0,
-            avatar: avatar,
-            lastMessageAt: conv.lastMessage?.createdAt || conv.lastMessage?.created_at,
-            giftFromThem: !!giftFromThem,
-          };
-        }).filter(Boolean);
-        
-        const filtered = contactsList.filter(
-          (c) => c.lastMessageAt || (c.message && c.message !== 'No messages yet')
-        );
-        
-        filtered.sort((a, b) => {
-          const dateA = a.lastMessageAt ? new Date(a.lastMessageAt) : new Date(0);
-          const dateB = b.lastMessageAt ? new Date(b.lastMessageAt) : new Date(0);
-          return dateB - dateA;
-        });
-        
-        setContacts(filtered);
-        console.log('✅ Loaded', contactsList.length, 'contacts');
-      } else {
-        // No conversations found
-        console.log('⚠️ No conversations found, contacts list will be empty');
-        setContacts([]);
-      }
+      const contactsList = await loadContactsSidebarData({ myUserId: user?.id });
+      setContacts(contactsList);
     } catch (error) {
       console.error('❌ Fetch contacts error:', error);
-      console.error('Error details:', error.response?.data || error.message);
-      // On error, clear contacts
       setContacts([]);
     }
   };

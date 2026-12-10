@@ -27,7 +27,7 @@ import {
   acceptChatRequestAndNavigate,
 } from '../utils/chatRequests';
 import { useInsufficientCreditsHandler } from '../hooks/useInsufficientCreditsHandler';
-import { getLastMessagePreview, pickNewerActivity } from '../utils/lastMessagePreview';
+import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
 
 const Profile = () => {
   const { id } = useParams();
@@ -431,158 +431,10 @@ const Profile = () => {
 
   const fetchContacts = async () => {
     try {
-      // Fetch conversations/chats from API
-      const response = await axios.get('/api/messages/conversations');
-      
-      // Fetch call requests to get call history
-      let callRequestsData = [];
-      try {
-        const callResponse = await axios.get('/api/messages/call-requests');
-        callRequestsData = callResponse.data || [];
-      } catch (callError) {
-        console.error('Error fetching call requests:', callError);
-      }
-      
-      if (response.data && Array.isArray(response.data)) {
-        const contactsList = response.data.map((conv) => {
-          const otherUser = conv.user || {};
-          const profile = otherUser?.profile || {};
-          
-          // Get name from profile or email
-          let contactName = 'Unknown';
-          if (profile?.firstName) {
-            contactName = profile.firstName;
-            if (profile.lastName) {
-              contactName += ` ${profile.lastName}`;
-            }
-          } else if (otherUser?.email) {
-            contactName = otherUser.email.split('@')[0];
-          }
-          
-          // Get avatar from profile photos
-          let avatar = null;
-          if (profile?.photos && Array.isArray(profile.photos) && profile.photos.length > 0) {
-            avatar = profile.photos[0]?.url || null;
-          }
-          
-          const userId = conv.userId || otherUser?.id;
-          const rawLastMsg = conv.lastMessage;
-          let lastMessage = getLastMessagePreview(rawLastMsg, {
-            t,
-            myUserId: user?.id,
-            otherUserId: userId,
-          });
-          if (lastMessage === null) return null;
-
-          let lastMessageAt =
-            rawLastMsg?.createdAt ||
-            rawLastMsg?.created_at ||
-            conv.lastMessageAt ||
-            null;
-
-          // Most recent call with this contact (only override if newer than last chat message)
-          const recentCall = callRequestsData
-            .filter((call) => {
-              const isContactCaller = call.callerId === userId;
-              const isContactReceiver = call.receiverId === userId;
-              const isCurrentUserCaller = call.callerId === user?.id;
-              const isCurrentUserReceiver = call.receiverId === user?.id;
-              return (
-                (isContactCaller || isContactReceiver) &&
-                (isCurrentUserCaller || isCurrentUserReceiver) &&
-                (call.status === 'missed' || call.status === 'completed') &&
-                (call.createdAt || call.created_at)
-              );
-            })
-            .sort((a, b) => {
-              const dateA = new Date(a.endedAt || a.ended_at || a.createdAt || a.created_at);
-              const dateB = new Date(b.endedAt || b.ended_at || b.createdAt || b.created_at);
-              return dateB - dateA;
-            })[0];
-
-          const callAt = recentCall
-            ? recentCall.endedAt || recentCall.ended_at || recentCall.createdAt || recentCall.created_at
-            : null;
-          const useCall = pickNewerActivity(lastMessageAt, callAt) === 'call';
-
-          if (useCall && recentCall) {
-            const callDate = new Date(callAt);
-            const formattedDate = callDate.toLocaleDateString('en-US', {
-              month: 'short',
-              day: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-            });
-            const callType = recentCall.callType === 'video' ? 'Video Chat' : 'Voice Call';
-            if (recentCall.status === 'missed') {
-              const isReceiver = recentCall.receiverId === user?.id;
-              lastMessage = isReceiver
-                ? `You missed a ${callType} on ${formattedDate}`
-                : `${callType} was missed on ${formattedDate}`;
-            } else {
-              lastMessage = `${callType} has ended on ${formattedDate}`;
-            }
-            lastMessageAt = callAt;
-          }
-
-          const lastMsgSender = rawLastMsg?.sender ?? rawLastMsg?.sender_id;
-          const giftFromThem =
-            !useCall && rawLastMsg?.messageType === 'gift' && lastMsgSender === userId;
-
-          const hasCallHistory = callRequestsData.some((call) => {
-            const isContactCaller = call.callerId === userId;
-            const isContactReceiver = call.receiverId === userId;
-            const isCurrentUserCaller = call.callerId === user?.id;
-            const isCurrentUserReceiver = call.receiverId === user?.id;
-            return (
-              (isContactCaller || isContactReceiver) &&
-              (isCurrentUserCaller || isCurrentUserReceiver) &&
-              (call.status === 'missed' || call.status === 'completed')
-            );
-          });
-
-          // Skip empty inactive contacts (match Dashboard/Inbox)
-          if (
-            !lastMessageAt &&
-            (!lastMessage || lastMessage === t('sidebar.noMessagesYet'))
-          ) {
-            return null;
-          }
-
-          return {
-            id: userId,
-            name: contactName,
-            type: null,
-            message: lastMessage,
-            unreadCount: conv.unreadCount || 0,
-            avatar: avatar,
-            lastMessageAt: lastMessageAt,
-            hasCallHistory: hasCallHistory,
-            recentCallType: useCall ? recentCall?.callType || null : null,
-            isBirthday: false,
-            isCallMessage: !!useCall,
-            giftFromThem: !!giftFromThem,
-          };
-        }).filter(Boolean);
-        
-        // Sort contacts by lastMessageAt (most recent first)
-        contactsList.sort((a, b) => {
-          const dateA = a.lastMessageAt ? new Date(a.lastMessageAt) : new Date(0);
-          const dateB = b.lastMessageAt ? new Date(b.lastMessageAt) : new Date(0);
-          return dateB - dateA;
-        });
-        
-        setContacts(contactsList);
-        console.log('✅ Loaded', contactsList.length, 'contacts');
-      } else {
-        // No conversations found
-        console.log('⚠️ No conversations found, contacts list will be empty');
-        setContacts([]);
-      }
+      const contactsList = await loadContactsSidebarData({ myUserId: user?.id, t });
+      setContacts(contactsList);
     } catch (error) {
       console.error('❌ Fetch contacts error:', error);
-      console.error('Error details:', error.response?.data || error.message);
-      // Do not set any fallback contacts on error (just clear list)
       setContacts([]);
     }
   };

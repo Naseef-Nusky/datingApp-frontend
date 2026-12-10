@@ -19,7 +19,7 @@ import FreeUserBadge from '../components/FreeUserBadge';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { appendBrowseGenderQuery } from '../utils/browseGenderFilter';
 import StreamerMemberFilter from '../components/StreamerMemberFilter';
-import { getLastMessagePreview } from '../utils/lastMessagePreview';
+import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -478,52 +478,10 @@ const Dashboard = () => {
 
   const fetchContacts = async () => {
     try {
-      // Fetch conversations/chats from API
-      const response = await axios.get('/api/messages/conversations');
-      
-      if (response.data && Array.isArray(response.data)) {
-        const contactsList = response.data.map((conv) => {
-          const otherUser = conv.user;
-          const profile = otherUser?.profile; // Access profile data
-          
-          const lastMsg = conv.lastMessage;
-          const senderId = lastMsg?.sender ?? lastMsg?.sender_id;
-          const giftFromThem = lastMsg?.messageType === 'gift' && senderId === conv.userId;
-          const message = getLastMessagePreview(lastMsg, {
-            t,
-            myUserId: user?.id,
-            otherUserId: conv.userId,
-          });
-          if (message === null) return null;
-          return {
-            id: conv.userId,
-            name: profile?.firstName || otherUser?.email?.split('@')[0] || 'Unknown',
-            type: null,
-            message,
-            unreadCount: conv.unreadCount || 0,
-            avatar: profile?.photos?.[0]?.url || null,
-            lastMessageAt: lastMsg?.createdAt || lastMsg?.created_at || conv.lastMessageAt,
-            giftFromThem: !!giftFromThem,
-          };
-        }).filter(Boolean);
-        // Remove contacts with no activity (\"No messages yet\" and no timestamp)
-        const filtered = contactsList.filter(
-          (c) => c.lastMessageAt || (c.message && c.message !== t('sidebar.noMessagesYet'))
-        );
-        // Sort by latest activity (newest first)
-        filtered.sort((a, b) => {
-          const dateA = a.lastMessageAt ? new Date(a.lastMessageAt) : new Date(0);
-          const dateB = b.lastMessageAt ? new Date(b.lastMessageAt) : new Date(0);
-          return dateB - dateA;
-        });
-        setContacts(filtered);
-      } else {
-        // No conversations found – no contacts
-        setContacts([]);
-      }
+      const contactsList = await loadContactsSidebarData({ myUserId: user?.id, t });
+      setContacts(contactsList);
     } catch (error) {
       console.error('Fetch contacts error:', error);
-      // On error, clear contacts (no fake Concierge)
       setContacts([]);
     }
   };
@@ -870,8 +828,8 @@ const Dashboard = () => {
           </div>
         </div>
 
-        {/* Right Sidebar - Fixed - Hidden on mobile */}
-        <div className="hidden lg:block w-80 bg-white border-l border-gray-200 fixed right-0 top-16 h-[calc(100*var(--vh)-4rem)] flex flex-col z-20 shadow-lg overflow-hidden">
+        {/* Right Sidebar - same ContactsSidebar behavior/layout as Profile */}
+        <div className="hidden lg:flex flex-col w-80 bg-white border-l border-gray-200 h-screen fixed right-0 top-16 overflow-y-auto z-40 shadow-lg">
           <ContactsSidebar
             contacts={contacts}
             chatRequests={chatRequests}
@@ -884,8 +842,8 @@ const Dashboard = () => {
             onAcceptChatRequest={acceptChatRequestAndOpenChat}
             showLessChatRequests={showLessChatRequests}
             onToggleShowMoreChatRequests={() => setShowLessChatRequests(!showLessChatRequests)}
-            contactsMaxHeight="max-h-64"
-            chatRequestsMaxHeight="flex-1 min-h-0"
+            contactsMaxHeight="max-h-96"
+            chatRequestsMaxHeight="max-h-96"
             chatRequestLimit={5}
           />
         </div>

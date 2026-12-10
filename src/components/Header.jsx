@@ -23,7 +23,7 @@ import HelpCenterModal from './HelpCenterModal';
 import { useUpgradeModal } from '../context/UpgradeModalContext';
 import { useLanguage } from '../context/LanguageContext';
 import { hasActiveSubscription } from '../utils/subscription';
-import { getLastMessagePreview } from '../utils/lastMessagePreview';
+import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
 import {
   mapChatRequestFromApi,
   enrichChatRequestsWithProfiles,
@@ -116,40 +116,8 @@ const Header = () => {
 
   const fetchContacts = async () => {
     try {
-      const response = await axios.get('/api/messages/conversations');
-      if (response.data && Array.isArray(response.data)) {
-        const contactsList = response.data.map((conv) => {
-          const otherUser = conv.user;
-          const profile = otherUser?.profile;
-          const lastMsg = conv.lastMessage;
-          const lastMsgSender = lastMsg?.sender ?? lastMsg?.sender_id;
-          const giftFromThem = lastMsg?.messageType === 'gift' && lastMsgSender === conv.userId;
-          const message = getLastMessagePreview(lastMsg, {
-            t,
-            myUserId: user?.id,
-            otherUserId: conv.userId,
-          });
-          if (message === null) return null;
-          return {
-            id: conv.userId,
-            name: profile?.firstName || otherUser?.email?.split('@')[0] || 'Unknown',
-            message,
-            unreadCount: conv.unreadCount || 0,
-            avatar: profile?.photos?.[0]?.url || null,
-            giftFromThem: !!giftFromThem,
-            lastMessageAt: conv.lastMessage?.createdAt || conv.lastMessageAt,
-          };
-        });
-        const filtered = contactsList.filter(
-          (c) => c && (c.lastMessageAt || (c.message && c.message !== t('sidebar.noMessagesYet')))
-        );
-        filtered.sort((a, b) => {
-          const dateA = a.lastMessageAt ? new Date(a.lastMessageAt) : new Date(0);
-          const dateB = b.lastMessageAt ? new Date(b.lastMessageAt) : new Date(0);
-          return dateB - dateA;
-        });
-        setContacts(filtered);
-      }
+      const contactsList = await loadContactsSidebarData({ myUserId: user?.id, t });
+      setContacts(contactsList);
     } catch (error) {
       console.error('Error fetching contacts:', error);
     }
