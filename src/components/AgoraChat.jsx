@@ -9,6 +9,7 @@ import TypingIndicator from './TypingIndicator';
 import ChatEmailMessageCard from './ChatEmailMessageCard';
 import { useAuth } from '../context/AuthContext';
 import { useInsufficientCreditsHandler } from '../hooks/useInsufficientCreditsHandler';
+import { useUpgradeModal } from '../context/UpgradeModalContext';
 import { connectAppSocket } from '../utils/socketServerUrl';
 
 const VIDEO_THUMBNAIL_URL = 'https://nexdatingmedia.lon1.digitaloceanspaces.com/Icons/video_thumbnail.png';
@@ -23,12 +24,14 @@ const mapDbMessage = (msg) => ({
   messageType: msg.messageType || msg.message_type || 'text',
   mediaUrl: msg.mediaUrl || msg.media_url || null,
   mediaLocked: Boolean(msg.mediaLocked),
+  contentLocked: Boolean(msg.contentLocked || msg.receivedChatLocked),
 });
 
 const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, onOpenEmail = null }) => {
   const navigate = useNavigate();
   const { fetchUser } = useAuth();
   const { handleInsufficientCreditsError } = useInsufficientCreditsHandler();
+  const { openUpgradeModal } = useUpgradeModal();
   const [messages, setMessages] = useState([]);
   const [message, setMessage] = useState('');
   const [isConnected, setIsConnected] = useState(false);
@@ -493,6 +496,8 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                           ...m,
                           ...mapped,
                           id: mapped.id,
+                          contentLocked: mapped.contentLocked,
+                          mediaLocked: mapped.mediaLocked,
                         };
                       }
                       return m;
@@ -1203,20 +1208,24 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
       }
 
       const msg = error.response?.data?.message || error.message || 'Failed to send message';
-      if (error.response?.status === 400 && msg.toLowerCase().includes('insufficient')) {
-        // Remove optimistic message on insufficient credits
-        const tempId = optimisticMessage.id;
-        setMessages((prev) => prev.filter(m => m.id !== tempId));
+      const code = error.response?.data?.code;
+      const tempId = optimisticMessage.id;
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+
+      if (
+        (error.response?.status === 400 || error.response?.status === 403) &&
+        (code === 'INSUFFICIENT_CREDITS' ||
+          code === 'SUBSCRIPTION_REQUIRED' ||
+          msg.toLowerCase().includes('insufficient') ||
+          msg.toLowerCase().includes('upgrade'))
+      ) {
         if (!handleInsufficientCreditsError(error)) {
           alert(msg);
         }
         return;
       }
 
-      // Remove optimistic message on any other error
-      const tempId = optimisticMessage.id;
-      setMessages((prev) => prev.filter(m => m.id !== tempId));
-      alert('Failed to send message');
+      alert(msg);
     }
   };
 
@@ -1432,6 +1441,28 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
     }
   };
 
+  const hasLockedReceived = messages.some((m) => m.contentLocked);
+
+  const renderUpgradeTrialBanner = () => {
+    if (!hasLockedReceived) return null;
+    const name = remoteUserProfile?.firstName || 'them';
+    return (
+      <div className="mx-3 sm:mx-4 my-3 rounded-2xl bg-white border border-gray-200 shadow-lg p-5 text-center relative z-20">
+        <p className="text-gray-800 text-sm sm:text-base mb-4 leading-relaxed">
+          😊 You&apos;ve used up your trial credits! Upgrade your account to continue your conversation with{' '}
+          <span className="font-semibold">{name}</span>.
+        </p>
+        <button
+          type="button"
+          onClick={() => openUpgradeModal()}
+          className="w-full bg-red-600 hover:bg-red-700 text-white font-bold uppercase tracking-wide py-3.5 rounded-xl shadow-md transition"
+        >
+          Upgrade Account
+        </button>
+      </div>
+    );
+  };
+
   const renderLockedMediaTile = (msg) => {
     const type = msg.messageType;
     const busy = unlockingMediaId === String(msg.id);
@@ -1442,6 +1473,10 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
         type="button"
         disabled={busy}
         onClick={() => {
+          if (msg.contentLocked) {
+            openUpgradeModal();
+            return;
+          }
           if (type === 'image' || type === 'video') {
             setLockedMediaPreview(msg);
           } else {
@@ -1603,6 +1638,24 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
           />
           {caption ? <p className="text-sm leading-relaxed">{caption}</p> : null}
         </div>
+      );
+    }
+
+    if (msg.contentLocked) {
+      return (
+        <button
+          type="button"
+          onClick={() => openUpgradeModal()}
+          className="text-left w-full focus:outline-none"
+        >
+          <p
+            className="text-sm leading-relaxed select-none pointer-events-none"
+            style={{ filter: 'blur(5px)', userSelect: 'none' }}
+            aria-hidden
+          >
+            {displayText || msg.text || '████████████████████████'}
+          </p>
+        </button>
       );
     }
 
@@ -1867,7 +1920,8 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
               </div>
             </div>
           )}
-          
+
+            {renderUpgradeTrialBanner()}
             <div ref={messagesEndRef} />
           </div>
         </div>
@@ -2307,6 +2361,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
               );
             })
           )}
+          {renderUpgradeTrialBanner()}
           <div ref={messagesEndRef} />
         </div>
 

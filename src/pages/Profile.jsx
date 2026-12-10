@@ -539,6 +539,11 @@ const Profile = () => {
       console.error('Send message error:', error);
       if (error.response?.status === 400 && error.response?.data?.code === 'CONTACT_INFO_BLOCKED') {
         alert(CONTACT_INFO_WARNING);
+        return;
+      }
+      const msg = error.response?.data?.message || 'Failed to send message';
+      if (!handleInsufficientCreditsError(error)) {
+        alert(msg);
       }
     }
   };
