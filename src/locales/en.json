@@ -239,6 +239,10 @@
     "receivedGift": "Received a gift",
     "youSentGift": "You sent a gift",
     "addedToContacts": "Added to my contacts",
+    "sentPhoto": "📷 Photo",
+    "sentVideo": "🎥 Video",
+    "sentVoice": "🎤 Voice message",
+    "sentEmail": "✉ Email",
     "newMessage": "New message",
     "typing": "Typing..."
   },

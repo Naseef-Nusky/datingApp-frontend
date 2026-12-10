@@ -19,6 +19,7 @@ import FreeUserBadge from '../components/FreeUserBadge';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { appendBrowseGenderQuery } from '../utils/browseGenderFilter';
 import StreamerMemberFilter from '../components/StreamerMemberFilter';
+import { getLastMessagePreview } from '../utils/lastMessagePreview';
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -488,24 +489,12 @@ const Dashboard = () => {
           const lastMsg = conv.lastMessage;
           const senderId = lastMsg?.sender ?? lastMsg?.sender_id;
           const giftFromThem = lastMsg?.messageType === 'gift' && senderId === conv.userId;
-          let message = conv.lastMessage?.content || t('sidebar.noMessagesYet');
-          if (lastMsg?.messageType === 'gift') {
-            message = giftFromThem ? t('sidebar.receivedGift') : t('sidebar.youSentGift');
-          }
-          const lowerMessage = typeof message === 'string' ? message.toLowerCase().trim() : '';
-          if (
-            lowerMessage.includes('removed you from my contacts') &&
-            senderId === user?.id
-          ) {
-            // Hide contacts where you explicitly removed them
-            return null;
-          }
-          if (
-            lowerMessage.includes('added you to my contacts') &&
-            senderId === user?.id
-          ) {
-            message = t('sidebar.addedToContacts');
-          }
+          const message = getLastMessagePreview(lastMsg, {
+            t,
+            myUserId: user?.id,
+            otherUserId: conv.userId,
+          });
+          if (message === null) return null;
           return {
             id: conv.userId,
             name: profile?.firstName || otherUser?.email?.split('@')[0] || 'Unknown',
@@ -513,7 +502,7 @@ const Dashboard = () => {
             message,
             unreadCount: conv.unreadCount || 0,
             avatar: profile?.photos?.[0]?.url || null,
-            lastMessageAt: conv.lastMessage?.createdAt,
+            lastMessageAt: lastMsg?.createdAt || lastMsg?.created_at || conv.lastMessageAt,
             giftFromThem: !!giftFromThem,
           };
         }).filter(Boolean);

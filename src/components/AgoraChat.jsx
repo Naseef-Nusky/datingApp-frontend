@@ -11,6 +11,20 @@ import { useAuth } from '../context/AuthContext';
 import { useInsufficientCreditsHandler } from '../hooks/useInsufficientCreditsHandler';
 import { connectAppSocket } from '../utils/socketServerUrl';
 
+const VIDEO_THUMBNAIL_URL = 'https://nexdatingmedia.lon1.digitaloceanspaces.com/Icons/video_thumbnail.png';
+
+const mapDbMessage = (msg) => ({
+  text: msg.content || msg.message_text || '',
+  senderId: msg.sender || msg.senderId || msg.sender_id || msg.senderData?.id,
+  timestamp: new Date(msg.createdAt || msg.created_at || msg.timestamp),
+  id: msg.id || msg._id,
+  isRead: msg.isRead || msg.is_read || false,
+  readAt: msg.readAt || msg.read_at ? new Date(msg.readAt || msg.read_at) : null,
+  messageType: msg.messageType || msg.message_type || 'text',
+  mediaUrl: msg.mediaUrl || msg.media_url || null,
+  mediaLocked: Boolean(msg.mediaLocked),
+});
+
 const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, onOpenEmail = null }) => {
   const navigate = useNavigate();
   const { fetchUser } = useAuth();
@@ -35,6 +49,13 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
   const [recordingTime, setRecordingTime] = useState(0);
   const [showMediaMenu, setShowMediaMenu] = useState(false);
   const [showWebcam, setShowWebcam] = useState(false);
+  const [unlockingMediaId, setUnlockingMediaId] = useState(null);
+  const [creditCosts, setCreditCosts] = useState({
+    photoViewCredits: 15,
+    videoViewCredits: 15,
+    voiceMessageCredits: 10,
+  });
+  const [lockedMediaPreview, setLockedMediaPreview] = useState(null);
   const mediaRecorderRef = useRef(null);
   const recordingIntervalRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -117,18 +138,9 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
             }
             
             // Convert database messages to chat format
-            const dbMessages = response.data.map(msg => ({
-              text: msg.content || msg.message_text || '',
-              senderId: msg.sender || msg.senderId || msg.sender_id || msg.senderData?.id,
-              timestamp: new Date(msg.createdAt || msg.created_at || msg.timestamp),
-              id: msg.id || msg._id,
-              isRead: msg.isRead || msg.is_read || false,
-              readAt: msg.readAt || msg.read_at ? new Date(msg.readAt || msg.read_at) : null,
-              messageType: msg.messageType || msg.message_type || 'text',
-              mediaUrl: msg.mediaUrl || msg.media_url || null,
-            }))
-            // Sort by timestamp to ensure chronological order
-            .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+            const dbMessages = response.data
+              .map(mapDbMessage)
+              .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
             
             setMessages(dbMessages);
             console.log('✅ Loaded', dbMessages.length, 'messages from database');
@@ -227,29 +239,25 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
           }
         }
         
-        // Convert database messages to chat format
-        const dbMessages = response.data.map(msg => ({
-          text: msg.content || msg.message_text || '',
-          senderId: msg.sender || msg.senderId || msg.sender_id || msg.senderData?.id,
-          timestamp: new Date(msg.createdAt || msg.created_at || msg.timestamp),
-          id: msg.id || msg._id,
-          isRead: msg.isRead || msg.is_read || false,
-          readAt: msg.readAt || msg.read_at ? new Date(msg.readAt || msg.read_at) : null,
-          messageType: msg.messageType || msg.message_type || 'text',
-          mediaUrl: msg.mediaUrl || msg.media_url || null,
-        }))
-        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+        // Convert database messages to chat format (includes mediaLocked from API)
+        const dbMessages = response.data
+          .map(mapDbMessage)
+          .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
         
-        // Only update if we have new messages or message count changed
+        // Prefer full reload so unlock/lock state stays in sync with API
         setMessages((prev) => {
           const prevIds = new Set(prev.map(m => m.id));
           const newMessages = dbMessages.filter(m => !prevIds.has(m.id));
+          const lockChanged = dbMessages.some((m) => {
+            const old = prev.find((p) => p.id === m.id);
+            return old && Boolean(old.mediaLocked) !== Boolean(m.mediaLocked);
+          });
           
           if (newMessages.length > 0) {
             console.log(`✅ Found ${newMessages.length} new messages, reloading all`);
             return dbMessages;
-          } else if (prev.length !== dbMessages.length) {
-            console.log(`✅ Message count changed (${prev.length} → ${dbMessages.length}), reloading`);
+          } else if (prev.length !== dbMessages.length || lockChanged) {
+            console.log(`✅ Message count/lock state changed, reloading`);
             return dbMessages;
           }
           
@@ -380,6 +388,8 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
 
       // Helper function to handle received messages (text, image, video, audio)
       const handleReceivedMessage = async (message, messageType, content) => {
+        const isMedia = messageType === 'image' || messageType === 'video' || messageType === 'voice';
+        // Lock incoming media until API confirms unlock (do not expose video/voice URL via Agora)
         const receivedMessage = {
           text: messageType === 'text' ? content : (messageType === 'image' ? '[Image]' : messageType === 'video' ? '[Video]' : messageType === 'voice' ? '[Voice]' : content),
           senderId: message.from || 'unknown',
@@ -387,7 +397,8 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
           id: `agora-${Date.now()}-${Math.random()}`,
           isRead: false,
           messageType: messageType,
-          mediaUrl: messageType !== 'text' ? content : null,
+          mediaUrl: isMedia ? (messageType === 'image' ? content : null) : (messageType !== 'text' ? content : null),
+          mediaLocked: isMedia,
         };
         
         // Add to local state immediately, but check for duplicates
@@ -400,10 +411,12 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                        msg.senderId === receivedMessage.senderId &&
                        Math.abs(new Date(msg.timestamp) - receivedMessage.timestamp) < 5000;
               } else {
-                return msg.mediaUrl === receivedMessage.mediaUrl && 
-                       msg.senderId === receivedMessage.senderId &&
+                return msg.senderId === receivedMessage.senderId &&
                        msg.messageType === messageType &&
-                       Math.abs(new Date(msg.timestamp) - receivedMessage.timestamp) < 5000;
+                       Math.abs(new Date(msg.timestamp) - receivedMessage.timestamp) < 5000 &&
+                       (msg.mediaUrl === receivedMessage.mediaUrl ||
+                         msg.mediaLocked ||
+                         receivedMessage.mediaLocked);
               }
             }
           );
@@ -450,34 +463,36 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                 }
                 
                 // Find the message we just received (within last 30 seconds)
-                const dbMessage = response.data.find(
-                  msg => {
-                    if (messageType === 'text') {
-                      return msg.content === content && 
-                             msg.sender === message.from &&
-                             Math.abs(new Date(msg.createdAt) - new Date()) < 30000;
-                    } else {
-                      return (msg.mediaUrl === content || msg.media_url === content) && 
-                             msg.sender === message.from &&
-                             msg.messageType === messageType &&
-                             Math.abs(new Date(msg.createdAt) - new Date()) < 30000;
-                    }
-                  }
+                const recent = response.data.filter(
+                  (msg) =>
+                    String(msg.sender) === String(message.from) &&
+                    Math.abs(new Date(msg.createdAt) - new Date()) < 30000
                 );
+                const dbMessage = recent.find((msg) => {
+                  if (messageType === 'text') {
+                    return msg.content === content;
+                  }
+                  return (
+                    (msg.messageType || msg.message_type) === messageType ||
+                    msg.mediaUrl === content ||
+                    msg.media_url === content
+                  );
+                }) || recent.filter((msg) => (msg.messageType || msg.message_type) === messageType).pop();
                 
                 if (dbMessage) {
                   console.log('✅ Found received message in database:', dbMessage.id);
-                  // Update the received message with database info
+                  const mapped = mapDbMessage(dbMessage);
+                  // Update the received message with database info (respect mediaLocked)
                   setMessages((prev) => {
                     return prev.map(m => {
                       if (m.id === receivedMessage.id || 
                           (messageType === 'text' && m.text === receivedMessage.text && m.senderId === receivedMessage.senderId) ||
-                          (messageType !== 'text' && m.mediaUrl === receivedMessage.mediaUrl && m.senderId === receivedMessage.senderId)) {
+                          (messageType !== 'text' && m.senderId === receivedMessage.senderId && m.messageType === messageType &&
+                            (m.id === receivedMessage.id || m.mediaLocked || m.mediaUrl === receivedMessage.mediaUrl))) {
                         return {
                           ...m,
-                          id: dbMessage.id,
-                          isRead: dbMessage.isRead || false,
-                          mediaUrl: dbMessage.mediaUrl || dbMessage.media_url || m.mediaUrl,
+                          ...mapped,
+                          id: mapped.id,
                         };
                       }
                       return m;
@@ -1368,6 +1383,294 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
     };
   }, [showWebcam]);
 
+  useEffect(() => {
+    let cancelled = false;
+    axios
+      .get('/api/credits/service-costs')
+      .then((res) => {
+        if (cancelled || !res.data) return;
+        setCreditCosts({
+          photoViewCredits: Number(res.data.photoViewCredits) || 15,
+          videoViewCredits: Number(res.data.videoViewCredits ?? res.data.photoViewCredits) || 15,
+          voiceMessageCredits: Number(res.data.voiceMessageCredits) || 10,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const mediaUnlockCost = (messageType) => {
+    if (messageType === 'voice') return creditCosts.voiceMessageCredits || 0;
+    if (messageType === 'video') return creditCosts.videoViewCredits || 0;
+    return creditCosts.photoViewCredits || 0;
+  };
+
+  const handleUnlockChatMedia = async (msg) => {
+    if (!msg?.id || unlockingMediaId) return;
+    const messageId = String(msg.id);
+    if (messageId.startsWith('agora-')) return;
+    setUnlockingMediaId(messageId);
+    try {
+      const { data } = await axios.post(`/api/messages/${messageId}/unlock-media`);
+      setMessages((prev) =>
+        prev.map((m) =>
+          String(m.id) === messageId
+            ? { ...m, mediaUrl: data.url, media_url: data.url, mediaLocked: false }
+            : m
+        )
+      );
+      setLockedMediaPreview(null);
+      if (fetchUser) fetchUser();
+    } catch (err) {
+      if (!handleInsufficientCreditsError(err)) {
+        alert(err.response?.data?.message || err.message || 'Failed to unlock');
+      }
+    } finally {
+      setUnlockingMediaId(null);
+    }
+  };
+
+  const renderLockedMediaTile = (msg) => {
+    const type = msg.messageType;
+    const busy = unlockingMediaId === String(msg.id);
+    const label =
+      type === 'voice' ? 'VIEW VOICE' : type === 'video' ? 'VIEW VIDEO' : 'VIEW PHOTO';
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          if (type === 'image' || type === 'video') {
+            setLockedMediaPreview(msg);
+          } else {
+            handleUnlockChatMedia(msg);
+          }
+        }}
+        className="relative w-48 h-48 max-w-full rounded-lg overflow-hidden border border-gray-300 cursor-pointer focus:outline-none focus:ring-2 focus:ring-red-500/50"
+      >
+        {type === 'image' && (msg.mediaUrl || msg.media_url) ? (
+          <img
+            src={msg.mediaUrl || msg.media_url}
+            alt=""
+            className="absolute inset-0 w-full h-full object-cover"
+            style={{ filter: 'blur(8px)', transform: 'scale(1.08)' }}
+          />
+        ) : type === 'video' ? (
+          <>
+            <img
+              src={VIDEO_THUMBNAIL_URL}
+              alt=""
+              className="absolute inset-0 w-full h-full object-cover"
+              style={{ filter: 'blur(6px)' }}
+            />
+            <div className="absolute inset-0 bg-black/40" />
+          </>
+        ) : (
+          <div
+            className="absolute inset-0"
+            style={{
+              background: 'linear-gradient(135deg, #bbf7d0 0%, #86efac 50%, #4ade80 100%)',
+            }}
+          />
+        )}
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/25">
+          <img src="/lock_icon.png" alt="Locked" className="w-16 h-16 object-contain" />
+          <span className="text-white text-xs font-semibold uppercase tracking-wide bg-red-600/90 px-3 py-1 rounded">
+            {busy ? '...' : label}
+          </span>
+        </div>
+      </button>
+    );
+  };
+
+  const renderChatMediaBody = (msg, displayText) => {
+    const caption =
+      displayText &&
+      displayText !== '[Image]' &&
+      displayText !== '[image]' &&
+      displayText !== '[Video]' &&
+      displayText !== '[video]' &&
+      displayText !== '[Voice]' &&
+      displayText !== '[voice]'
+        ? displayText
+        : msg.text &&
+          msg.text !== '[Image]' &&
+          msg.text !== '[image]' &&
+          msg.text !== '[Video]' &&
+          msg.text !== '[video]' &&
+          msg.text !== '[Voice]' &&
+          msg.text !== '[voice]' &&
+          msg.text.trim()
+        ? msg.text
+        : null;
+
+    if (msg.messageType === 'gift' && (msg.mediaUrl || msg.media_url)) {
+      return (
+        <div className="cursor-pointer">
+          <div className="relative inline-block rounded-lg overflow-hidden transition-transform duration-200 hover:scale-105 hover:shadow-lg active:scale-95">
+            <img
+              src={msg.mediaUrl || msg.media_url}
+              alt="Gift"
+              className="max-w-full rounded-lg cursor-pointer"
+              style={{ maxHeight: '120px', width: 'auto', objectFit: 'contain', display: 'block' }}
+              onClick={() => window.open(msg.mediaUrl || msg.media_url, '_blank')}
+              loading="lazy"
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (
+      (msg.messageType === 'image' || msg.messageType === 'video' || msg.messageType === 'voice') &&
+      msg.mediaLocked
+    ) {
+      return (
+        <div>
+          {renderLockedMediaTile(msg)}
+          {caption ? <p className="text-sm mt-2 leading-relaxed">{caption}</p> : null}
+        </div>
+      );
+    }
+
+    if (msg.messageType === 'image' && (msg.mediaUrl || msg.media_url)) {
+      return (
+        <div>
+          <div className="relative group">
+            <img
+              src={msg.mediaUrl || msg.media_url}
+              alt="Shared image"
+              className="max-w-full rounded-lg cursor-pointer hover:opacity-90 transition"
+              style={{
+                backgroundColor: 'transparent',
+                maxHeight: '400px',
+                maxWidth: '100%',
+                width: 'auto',
+                height: 'auto',
+                objectFit: 'contain',
+                display: 'block',
+              }}
+              onClick={() => window.open(msg.mediaUrl || msg.media_url, '_blank')}
+              onError={(e) => {
+                console.error('Image load error:', msg.mediaUrl || msg.media_url);
+                e.target.style.display = 'none';
+              }}
+              loading="lazy"
+            />
+          </div>
+          {caption ? <p className="text-sm mt-2 leading-relaxed">{caption}</p> : null}
+        </div>
+      );
+    }
+
+    if (msg.messageType === 'video' && (msg.mediaUrl || msg.media_url)) {
+      return (
+        <div style={{ padding: 0, margin: 0 }}>
+          <video
+            src={msg.mediaUrl || msg.media_url}
+            controls
+            className="max-w-full"
+            style={{
+              backgroundColor: 'transparent',
+              maxHeight: '400px',
+              maxWidth: '100%',
+              width: 'auto',
+              height: 'auto',
+              display: 'block',
+              padding: 0,
+              margin: 0,
+            }}
+            preload="metadata"
+          >
+            Your browser does not support the video tag.
+          </video>
+          {caption ? <p className="text-sm mt-2 leading-relaxed">{caption}</p> : null}
+        </div>
+      );
+    }
+
+    if (msg.messageType === 'voice' && (msg.mediaUrl || msg.media_url)) {
+      return (
+        <div style={{ padding: 0, margin: 0 }}>
+          <audio
+            src={msg.mediaUrl || msg.media_url}
+            controls
+            className="w-full min-w-0 max-w-full"
+            style={{ backgroundColor: 'transparent', padding: 0, margin: 0 }}
+            preload="metadata"
+          />
+          {caption ? <p className="text-sm leading-relaxed">{caption}</p> : null}
+        </div>
+      );
+    }
+
+    return <p className="text-sm leading-relaxed">{displayText ?? msg.text}</p>;
+  };
+
+  const renderLockedMediaModal = () => {
+    if (!lockedMediaPreview) return null;
+    const msg = lockedMediaPreview;
+    const type = msg.messageType;
+    const busy = unlockingMediaId === String(msg.id);
+    const label = type === 'video' ? 'VIEW VIDEO' : 'VIEW PHOTO';
+    const cost = mediaUnlockCost(type);
+    return (
+      <div
+        className="fixed inset-0 z-[80] flex items-center justify-center"
+        style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(8px)' }}
+        onClick={() => setLockedMediaPreview(null)}
+      >
+        <div
+          className="relative flex flex-col items-center justify-center w-full h-full p-4"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
+            {type === 'image' && (msg.mediaUrl || msg.media_url) ? (
+              <img
+                src={msg.mediaUrl || msg.media_url}
+                alt=""
+                className="absolute inset-0 w-full h-full object-cover"
+                style={{ filter: 'blur(24px)', transform: 'scale(1.1)' }}
+              />
+            ) : (
+              <img
+                src={VIDEO_THUMBNAIL_URL}
+                alt=""
+                className="absolute inset-0 w-full h-full object-cover"
+                style={{ filter: 'blur(12px)', transform: 'scale(1.1)' }}
+              />
+            )}
+            <div className="absolute inset-0 bg-black/20" />
+          </div>
+          <div className="relative z-10 flex flex-col items-center justify-center gap-4">
+            <img src="/lock_icon.png" alt="Locked" className="w-24 h-24 object-contain drop-shadow-lg" />
+            {cost > 0 ? (
+              <p className="text-white text-sm font-medium">{cost} credits</p>
+            ) : null}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleUnlockChatMedia(msg)}
+              className="bg-red-600 hover:bg-red-700 disabled:opacity-70 text-white font-semibold uppercase tracking-wide px-8 py-3 rounded-lg shadow-lg transition-colors"
+            >
+              {busy ? '...' : label}
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLockedMediaPreview(null)}
+            className="fixed top-4 right-4 z-[90] w-10 h-10 rounded-full bg-black/60 flex items-center justify-center text-white hover:bg-black/80"
+            aria-label="Close"
+          >
+            <FaTimes className="text-xl" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   // If embedded, render without modal overlay
   if (embedded) {
     const remoteUserName = remoteUserProfile?.firstName || remoteUserId;
@@ -1400,6 +1703,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
     const isToday = lastMessageDate === today;
 
     return (
+      <>
       <div className="h-full min-h-0 flex flex-col bg-gray-100 relative overflow-hidden">
         {/* Background decorative hearts */}
         <div className="absolute inset-0 pointer-events-none opacity-10">
@@ -1525,110 +1829,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                             : 'bg-white text-black'
                         }`}
                       >
-                        {msg.messageType === 'image' && (msg.mediaUrl || msg.media_url) ? (
-                          <div>
-                            <div className="relative group">
-                              <img 
-                                src={msg.mediaUrl || msg.media_url} 
-                                alt="Shared image" 
-                                className="max-w-full rounded-lg cursor-pointer hover:opacity-90 transition"
-                                style={{ 
-                                  backgroundColor: 'transparent',
-                                  maxHeight: '400px', 
-                                  maxWidth: '100%', 
-                                  width: 'auto',
-                                  height: 'auto',
-                                  objectFit: 'contain',
-                                  display: 'block'
-                                }}
-                                onClick={() => {
-                                  window.open(msg.mediaUrl || msg.media_url, '_blank');
-                                }}
-                                onError={(e) => {
-                                  console.error('Image load error:', msg.mediaUrl || msg.media_url);
-                                  e.target.style.display = 'none';
-                                  const errorDiv = document.createElement('div');
-                                  errorDiv.className = 'text-sm text-red-500 p-2';
-                                  errorDiv.textContent = 'Failed to load image';
-                                  e.target.parentElement.appendChild(errorDiv);
-                                }}
-                                loading="lazy"
-                              />
-                              <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-10 transition rounded-lg pointer-events-none"></div>
-                            </div>
-                            {msg.text && msg.text !== '[Image]' && msg.text !== '[image]' && msg.text.trim() && (
-                              <p className="text-sm mt-2 leading-relaxed">{msg.text}</p>
-                            )}
-                          </div>
-                        ) : msg.messageType === 'gift' && (msg.mediaUrl || msg.media_url) ? (
-                          <div className="cursor-pointer">
-                            <div className="relative inline-block rounded-lg overflow-hidden transition-transform duration-200 hover:scale-105 hover:shadow-lg active:scale-95">
-                              <img 
-                                src={msg.mediaUrl || msg.media_url} 
-                                alt="Gift" 
-                                className="max-w-full rounded-lg cursor-pointer"
-                                style={{ maxHeight: '120px', width: 'auto', objectFit: 'contain', display: 'block' }}
-                                onClick={() => window.open(msg.mediaUrl || msg.media_url, '_blank')}
-                                loading="lazy"
-                              />
-                            </div>
-                          </div>
-                        ) : msg.messageType === 'video' && (msg.mediaUrl || msg.media_url) ? (
-                          <div style={{ padding: 0, margin: 0 }}>
-                            <video 
-                              src={msg.mediaUrl || msg.media_url} 
-                              controls 
-                              className="max-w-full"
-                              style={{ 
-                                backgroundColor: 'transparent',
-                                maxHeight: '400px', 
-                                maxWidth: '100%',
-                                width: 'auto',
-                                height: 'auto',
-                                display: 'block',
-                                padding: 0,
-                                margin: 0
-                              }}
-                              preload="metadata"
-                              onError={(e) => {
-                                console.error('Video load error:', msg.mediaUrl || msg.media_url);
-                                e.target.style.display = 'none';
-                                const errorDiv = document.createElement('div');
-                                errorDiv.className = 'text-sm text-red-500 p-2';
-                                errorDiv.textContent = 'Failed to load video';
-                                e.target.parentElement.appendChild(errorDiv);
-                              }}
-                            >
-                              Your browser does not support the video tag.
-                            </video>
-                            {msg.text && msg.text !== '[Video]' && msg.text !== '[video]' && msg.text.trim() && (
-                              <p className="text-sm mt-2 leading-relaxed">{msg.text}</p>
-                            )}
-                          </div>
-                        ) : msg.messageType === 'voice' && (msg.mediaUrl || msg.media_url) ? (
-                          <div style={{ padding: 0, margin: 0 }}>
-                            <audio 
-                              src={msg.mediaUrl || msg.media_url} 
-                              controls 
-                              className="w-full min-w-0 max-w-full"
-                              style={{ backgroundColor: 'transparent', padding: 0, margin: 0 }}
-                              preload="metadata"
-                              onError={(e) => {
-                                console.error('Audio load error:', msg.mediaUrl || msg.media_url);
-                                e.target.style.display = 'none';
-                                const errorDiv = document.createElement('div');
-                                errorDiv.className = 'text-sm text-red-500 p-2';
-                                errorDiv.textContent = 'Failed to load audio';
-                                e.target.parentElement.appendChild(errorDiv);
-                              }}
-                            />
-                            {msg.text && msg.text !== '[Voice]' && msg.text !== '[voice]' && msg.text.trim() && (
-                              <p className="text-sm leading-relaxed">{msg.text}</p>
-                            )}
-                          </div>
-                        ) : (
-                          <p className="text-sm leading-relaxed">{msg.text}</p>
-                        )}
+                        {renderChatMediaBody(msg, msg.text)}
                         {isOwn && (
                           <div className="flex items-center justify-end mt-1">
                             <span className={`text-xs ${
@@ -1920,6 +2121,8 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
           </div>
         </div>
       </div>
+      {renderLockedMediaModal()}
+      </>
     );
   }
 
@@ -2076,117 +2279,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                         : 'bg-white text-black'
                     }`}
                   >
-                    {msg.messageType === 'image' && (msg.mediaUrl || msg.media_url) ? (
-                      <div className="mt-1">
-                        <div className="relative group">
-                          <img 
-                            src={msg.mediaUrl || msg.media_url} 
-                            alt="Shared image" 
-                            className="max-w-full rounded-lg cursor-pointer hover:opacity-90 transition"
-                            style={{ 
-                              backgroundColor: 'transparent',
-                              maxHeight: '400px', 
-                              maxWidth: '100%', 
-                              width: 'auto',
-                              height: 'auto',
-                              objectFit: 'contain',
-                              display: 'block'
-                            }}
-                            onClick={() => {
-                              // Open in new tab for full view
-                              window.open(msg.mediaUrl || msg.media_url, '_blank');
-                            }}
-                            onError={(e) => {
-                              console.error('Image load error:', msg.mediaUrl || msg.media_url);
-                              e.target.style.display = 'none';
-                              const errorDiv = document.createElement('div');
-                              errorDiv.className = 'text-sm text-red-500 p-2';
-                              errorDiv.textContent = 'Failed to load image';
-                              e.target.parentElement.appendChild(errorDiv);
-                            }}
-                            loading="lazy"
-                          />
-                          <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-10 transition rounded-lg pointer-events-none"></div>
-                        </div>
-                        {displayText &&
-                          displayText !== '[Image]' &&
-                          displayText !== '[image]' && (
-                            <p className="text-sm mt-2">{displayText}</p>
-                          )}
-                      </div>
-                    ) : msg.messageType === 'gift' && (msg.mediaUrl || msg.media_url) ? (
-                      <div className="mt-1 cursor-pointer">
-                        <div className="relative inline-block rounded-lg overflow-hidden transition-transform duration-200 hover:scale-105 hover:shadow-lg active:scale-95">
-                          <img 
-                            src={msg.mediaUrl || msg.media_url} 
-                            alt="Gift" 
-                            className="max-w-full rounded-lg cursor-pointer"
-                            style={{ maxHeight: '120px', width: 'auto', objectFit: 'contain', display: 'block' }}
-                            onClick={() => window.open(msg.mediaUrl || msg.media_url, '_blank')}
-                            loading="lazy"
-                          />
-                        </div>
-                      </div>
-                    ) : msg.messageType === 'video' && (msg.mediaUrl || msg.media_url) ? (
-                      <div style={{ padding: 0, margin: 0 }}>
-                        <video 
-                          src={msg.mediaUrl || msg.media_url} 
-                          controls 
-                          className="max-w-full"
-                          style={{ 
-                            backgroundColor: 'transparent',
-                            maxHeight: '400px', 
-                            maxWidth: '100%',
-                            width: 'auto',
-                            height: 'auto',
-                            display: 'block',
-                            padding: 0,
-                            margin: 0
-                          }}
-                          preload="metadata"
-                          onError={(e) => {
-                            console.error('Video load error:', msg.mediaUrl || msg.media_url);
-                            e.target.style.display = 'none';
-                            const errorDiv = document.createElement('div');
-                            errorDiv.className = 'text-sm text-red-500 p-2';
-                            errorDiv.textContent = 'Failed to load video';
-                            e.target.parentElement.appendChild(errorDiv);
-                          }}
-                        >
-                          Your browser does not support the video tag.
-                        </video>
-                        {displayText &&
-                          displayText !== '[Video]' &&
-                          displayText !== '[video]' && (
-                            <p className="text-sm mt-2">{displayText}</p>
-                          )}
-                      </div>
-                    ) : msg.messageType === 'voice' && (msg.mediaUrl || msg.media_url) ? (
-                      <div style={{ padding: 0, margin: 0 }}>
-                        <audio 
-                          src={msg.mediaUrl || msg.media_url} 
-                          controls 
-                          className="w-full min-w-0 max-w-full"
-                          style={{ backgroundColor: 'transparent', padding: 0, margin: 0 }}
-                          preload="metadata"
-                          onError={(e) => {
-                            console.error('Audio load error:', msg.mediaUrl || msg.media_url);
-                            e.target.style.display = 'none';
-                            const errorDiv = document.createElement('div');
-                            errorDiv.className = 'text-sm text-red-500 p-2';
-                            errorDiv.textContent = 'Failed to load audio';
-                            e.target.parentElement.appendChild(errorDiv);
-                          }}
-                        />
-                        {displayText &&
-                          displayText !== '[Voice]' &&
-                          displayText !== '[voice]' && (
-                            <p className="text-sm">{displayText}</p>
-                          )}
-                      </div>
-                    ) : (
-                      <p className="text-sm">{displayText}</p>
-                    )}
+                    {renderChatMediaBody(msg, displayText)}
                     <div className="flex items-center justify-between mt-1">
                       <p
                         className={`text-xs ${
@@ -2239,6 +2332,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
         </div>
       </div>
     </div>
+    {renderLockedMediaModal()}
     </>
   );
 };

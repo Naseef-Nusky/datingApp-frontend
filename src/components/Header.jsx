@@ -23,6 +23,7 @@ import HelpCenterModal from './HelpCenterModal';
 import { useUpgradeModal } from '../context/UpgradeModalContext';
 import { useLanguage } from '../context/LanguageContext';
 import { hasActiveSubscription } from '../utils/subscription';
+import { getLastMessagePreview } from '../utils/lastMessagePreview';
 import {
   mapChatRequestFromApi,
   enrichChatRequestsWithProfiles,
@@ -123,10 +124,12 @@ const Header = () => {
           const lastMsg = conv.lastMessage;
           const lastMsgSender = lastMsg?.sender ?? lastMsg?.sender_id;
           const giftFromThem = lastMsg?.messageType === 'gift' && lastMsgSender === conv.userId;
-          let message = conv.lastMessage?.content || t('sidebar.noMessagesYet');
-          if (lastMsg?.messageType === 'gift') {
-            message = giftFromThem ? t('sidebar.receivedGift') : t('sidebar.youSentGift');
-          }
+          const message = getLastMessagePreview(lastMsg, {
+            t,
+            myUserId: user?.id,
+            otherUserId: conv.userId,
+          });
+          if (message === null) return null;
           return {
             id: conv.userId,
             name: profile?.firstName || otherUser?.email?.split('@')[0] || 'Unknown',
@@ -134,11 +137,11 @@ const Header = () => {
             unreadCount: conv.unreadCount || 0,
             avatar: profile?.photos?.[0]?.url || null,
             giftFromThem: !!giftFromThem,
-            lastMessageAt: conv.lastMessage?.createdAt,
+            lastMessageAt: conv.lastMessage?.createdAt || conv.lastMessageAt,
           };
         });
         const filtered = contactsList.filter(
-          (c) => c.lastMessageAt || (c.message && c.message !== t('sidebar.noMessagesYet'))
+          (c) => c && (c.lastMessageAt || (c.message && c.message !== t('sidebar.noMessagesYet')))
         );
         filtered.sort((a, b) => {
           const dateA = a.lastMessageAt ? new Date(a.lastMessageAt) : new Date(0);

@@ -13,6 +13,7 @@ import {
   enrichChatRequestsWithProfiles,
   acceptChatRequestAndNavigate,
 } from '../utils/chatRequests';
+import { getLastMessagePreview } from '../utils/lastMessagePreview';
 
 const Inbox = () => {
   const navigate = useNavigate();
@@ -262,45 +263,25 @@ const Inbox = () => {
             avatar = profile.photos[0]?.url || null;
           }
           
-          let lastMessage = t('sidebar.noMessagesYet');
-          if (conv.lastMessage) {
-            if (typeof conv.lastMessage === 'object') {
-              lastMessage = conv.lastMessage.content || conv.lastMessage.message || lastMessage;
-            } else {
-              lastMessage = conv.lastMessage;
-            }
-          }
-          
           const lastMsg = conv.lastMessage;
           const lastMsgSender = lastMsg?.sender ?? lastMsg?.sender_id;
-          const giftFromThem = lastMsg?.messageType === 'gift' && lastMsgSender === (conv.userId || otherUser?.id);
-          const lowerLastMessage =
-            typeof lastMessage === 'string' ? lastMessage.toLowerCase().trim() : '';
-          if (lastMsg?.messageType === 'gift') {
-            lastMessage = giftFromThem ? t('sidebar.receivedGift') : t('sidebar.youSentGift');
-          }
-          if (
-            lowerLastMessage.includes('removed you from my contacts') &&
-            lastMsgSender === user?.id
-          ) {
-            // Hide this contact – you removed them
-            return null;
-          }
-          if (
-            lowerLastMessage.includes('added you to my contacts') &&
-            lastMsgSender === user?.id
-          ) {
-            lastMessage = t('sidebar.addedToContacts');
-          }
-          
+          const contactId = conv.userId || otherUser?.id;
+          const giftFromThem = lastMsg?.messageType === 'gift' && lastMsgSender === contactId;
+          const lastMessage = getLastMessagePreview(lastMsg, {
+            t,
+            myUserId: user?.id,
+            otherUserId: contactId,
+          });
+          if (lastMessage === null) return null;
+
           return {
-            id: conv.userId || otherUser?.id,
+            id: contactId,
             name: contactName,
             type: null,
             message: lastMessage,
             unreadCount: conv.unreadCount || 0,
             avatar: avatar,
-            lastMessageAt: conv.lastMessage?.createdAt || conv.lastMessage?.created_at,
+            lastMessageAt: conv.lastMessage?.createdAt || conv.lastMessage?.created_at || conv.lastMessageAt,
             giftFromThem: !!giftFromThem,
           };
         }).filter(Boolean);

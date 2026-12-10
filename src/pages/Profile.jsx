@@ -27,6 +27,7 @@ import {
   acceptChatRequestAndNavigate,
 } from '../utils/chatRequests';
 import { useInsufficientCreditsHandler } from '../hooks/useInsufficientCreditsHandler';
+import { getLastMessagePreview, pickNewerActivity } from '../utils/lastMessagePreview';
 
 const Profile = () => {
   const { id } = useParams();
@@ -464,110 +465,90 @@ const Profile = () => {
             avatar = profile.photos[0]?.url || null;
           }
           
-          // Get last message content
-          let lastMessage = t('sidebar.noMessagesYet');
-          let lastMessageAt = conv.lastMessage?.createdAt || conv.lastMessage?.created_at;
-          
-          // Transform special last-message types (call history, add-to-contacts)
-          const rawLastMsg = conv.lastMessage;
-          const rawLastMsgSender = rawLastMsg?.sender ?? rawLastMsg?.sender_id;
-          if (rawLastMsg && lastMessage === t('sidebar.noMessagesYet')) {
-            lastMessage = rawLastMsg.content || rawLastMsg.message || lastMessage;
-          }
-          const lowerLastMessage =
-            typeof lastMessage === 'string' ? lastMessage.toLowerCase().trim() : '';
-          if (
-            lowerLastMessage.includes('removed you from my contacts') &&
-            rawLastMsgSender === user?.id
-          ) {
-            // Hide this contact if you removed them
-            return null;
-          }
-          if (
-            lowerLastMessage.includes('added you to my contacts') &&
-            rawLastMsgSender === user?.id
-          ) {
-            lastMessage = t('sidebar.addedToContacts');
-          }
-
-          // Check for call history (missed or ended calls)
           const userId = conv.userId || otherUser?.id;
-          // Find the most recent call where this user is involved (either as caller or receiver)
+          const rawLastMsg = conv.lastMessage;
+          let lastMessage = getLastMessagePreview(rawLastMsg, {
+            t,
+            myUserId: user?.id,
+            otherUserId: userId,
+          });
+          if (lastMessage === null) return null;
+
+          let lastMessageAt =
+            rawLastMsg?.createdAt ||
+            rawLastMsg?.created_at ||
+            conv.lastMessageAt ||
+            null;
+
+          // Most recent call with this contact (only override if newer than last chat message)
           const recentCall = callRequestsData
-            .filter(call => {
-              // Check if this contact is involved in the call
+            .filter((call) => {
               const isContactCaller = call.callerId === userId;
               const isContactReceiver = call.receiverId === userId;
               const isCurrentUserCaller = call.callerId === user?.id;
               const isCurrentUserReceiver = call.receiverId === user?.id;
-              
-              // The call must involve both the current user and this contact
-              return (isContactCaller || isContactReceiver) && 
-                     (isCurrentUserCaller || isCurrentUserReceiver) &&
-                     (call.status === 'missed' || call.status === 'completed') &&
-                     (call.createdAt || call.created_at); // Handle both camelCase and snake_case
+              return (
+                (isContactCaller || isContactReceiver) &&
+                (isCurrentUserCaller || isCurrentUserReceiver) &&
+                (call.status === 'missed' || call.status === 'completed') &&
+                (call.createdAt || call.created_at)
+              );
             })
             .sort((a, b) => {
-              // Sort by most recent first
               const dateA = new Date(a.endedAt || a.ended_at || a.createdAt || a.created_at);
               const dateB = new Date(b.endedAt || b.ended_at || b.createdAt || b.created_at);
               return dateB - dateA;
-            })[0]; // Get the most recent call
-          
-          // Prioritize call messages over regular messages
-          if (recentCall) {
-            const callDate = new Date(recentCall.endedAt || recentCall.ended_at || recentCall.createdAt || recentCall.created_at);
-            const formattedDate = callDate.toLocaleDateString('en-US', { 
-              month: 'short', 
+            })[0];
+
+          const callAt = recentCall
+            ? recentCall.endedAt || recentCall.ended_at || recentCall.createdAt || recentCall.created_at
+            : null;
+          const useCall = pickNewerActivity(lastMessageAt, callAt) === 'call';
+
+          if (useCall && recentCall) {
+            const callDate = new Date(callAt);
+            const formattedDate = callDate.toLocaleDateString('en-US', {
+              month: 'short',
               day: 'numeric',
               hour: '2-digit',
-              minute: '2-digit'
+              minute: '2-digit',
             });
-            
+            const callType = recentCall.callType === 'video' ? 'Video Chat' : 'Voice Call';
             if (recentCall.status === 'missed') {
-              const callType = recentCall.callType === 'video' ? 'Video Chat' : 'Voice Call';
               const isReceiver = recentCall.receiverId === user?.id;
-              lastMessage = isReceiver 
+              lastMessage = isReceiver
                 ? `You missed a ${callType} on ${formattedDate}`
                 : `${callType} was missed on ${formattedDate}`;
-              lastMessageAt = recentCall.createdAt || recentCall.created_at;
-            } else if (recentCall.status === 'completed') {
-              const callType = recentCall.callType === 'video' ? 'Video Chat' : 'Voice Call';
-              lastMessage = `${callType} has ended on ${formattedDate}`;
-              lastMessageAt = recentCall.endedAt || recentCall.ended_at || recentCall.createdAt || recentCall.created_at;
-            }
-          } else if (conv.lastMessage) {
-            if (typeof conv.lastMessage === 'object') {
-              lastMessage = conv.lastMessage.content || conv.lastMessage.message || lastMessage;
             } else {
-              lastMessage = conv.lastMessage;
+              lastMessage = `${callType} has ended on ${formattedDate}`;
             }
+            lastMessageAt = callAt;
           }
-          
-          const lastMsg = conv.lastMessage;
-          const lastMsgSender = lastMsg?.sender ?? lastMsg?.sender_id;
-          const giftFromThem = !recentCall && lastMsg?.messageType === 'gift' && lastMsgSender === userId;
-          if (lastMsg?.messageType === 'gift') {
-            lastMessage = giftFromThem ? t('sidebar.receivedGift') : t('sidebar.youSentGift');
-          }
-          
-          // Determine if contact has call history (for icon overlay)
-          // Check if there's any call between current user and this contact
-          const hasCallHistory = callRequestsData.some(call => {
+
+          const lastMsgSender = rawLastMsg?.sender ?? rawLastMsg?.sender_id;
+          const giftFromThem =
+            !useCall && rawLastMsg?.messageType === 'gift' && lastMsgSender === userId;
+
+          const hasCallHistory = callRequestsData.some((call) => {
             const isContactCaller = call.callerId === userId;
             const isContactReceiver = call.receiverId === userId;
             const isCurrentUserCaller = call.callerId === user?.id;
             const isCurrentUserReceiver = call.receiverId === user?.id;
-            
-            // The call must involve both the current user and this contact
-            return (isContactCaller || isContactReceiver) && 
-                   (isCurrentUserCaller || isCurrentUserReceiver) &&
-                   (call.status === 'missed' || call.status === 'completed');
+            return (
+              (isContactCaller || isContactReceiver) &&
+              (isCurrentUserCaller || isCurrentUserReceiver) &&
+              (call.status === 'missed' || call.status === 'completed')
+            );
           });
-          
-          // Check if it's a birthday (placeholder - can be enhanced later)
-          const isBirthday = false; // Can be enhanced with birthday detection
-          
+
+          // Skip empty inactive contacts (match Dashboard/Inbox)
+          if (
+            !lastMessageAt &&
+            (!lastMessage || lastMessage === t('sidebar.noMessagesYet'))
+          ) {
+            return null;
+          }
+
           return {
             id: userId,
             name: contactName,
@@ -577,9 +558,9 @@ const Profile = () => {
             avatar: avatar,
             lastMessageAt: lastMessageAt,
             hasCallHistory: hasCallHistory,
-            recentCallType: recentCall?.callType || null,
-            isBirthday: isBirthday,
-            isCallMessage: recentCall ? true : false,
+            recentCallType: useCall ? recentCall?.callType || null : null,
+            isBirthday: false,
+            isCallMessage: !!useCall,
             giftFromThem: !!giftFromThem,
           };
         }).filter(Boolean);
