@@ -4,7 +4,10 @@ import { getLastMessagePreview, pickNewerActivity } from './lastMessagePreview';
 /**
  * Shared contacts-sidebar mapper (Profile behavior) for Dashboard / Profile / Inbox / Header.
  */
-export function mapConversationsToContacts(conversations, { myUserId, t, callRequests = [] } = {}) {
+export function mapConversationsToContacts(
+  conversations,
+  { myUserId, t, callRequests = [], blurInboundPreviews = false } = {}
+) {
   const translate = typeof t === 'function' ? t : (key, fallback) => fallback || key;
   const empty = translate('sidebar.noMessagesYet', 'No messages yet');
   const calls = Array.isArray(callRequests) ? callRequests : [];
@@ -119,20 +122,17 @@ export function mapConversationsToContacts(conversations, { myUserId, t, callReq
         return null;
       }
 
-      const previewLocked =
+      const inboundFromThem =
         !useCall &&
-        Boolean(
-          conv.previewLocked ||
-            rawLastMsg?.contentLocked ||
-            rawLastMsg?.receivedChatLocked
-        );
+        rawLastMsg &&
+        String(lastMsgSender) === String(userId) &&
+        String(lastMsgSender) !== String(myUserId);
 
       return {
         id: userId,
         name: contactName,
         type: null,
         message: lastMessage,
-        messageLocked: previewLocked,
         unreadCount: conv.unreadCount || 0,
         avatar,
         lastMessageAt,
@@ -141,6 +141,10 @@ export function mapConversationsToContacts(conversations, { myUserId, t, callReq
         isBirthday: false,
         isCallMessage: !!useCall,
         giftFromThem: !!giftFromThem,
+        // Blur sidebar preview only when that inbound msg is locked (first receive stays clear)
+        messageLocked: Boolean(
+          inboundFromThem && (rawLastMsg?.contentLocked || rawLastMsg?.receivedChatLocked)
+        ),
       };
     })
     .filter(Boolean);
@@ -156,13 +160,16 @@ export function mapConversationsToContacts(conversations, { myUserId, t, callReq
 
 /** Fetch conversations + call requests and map with Profile sidebar rules. */
 export async function loadContactsSidebarData({ myUserId, t, client = axios } = {}) {
-  const [convRes, callRes] = await Promise.all([
+  const [convRes, callRes, accessRes] = await Promise.all([
     client.get('/api/messages/conversations'),
     client.get('/api/messages/call-requests').catch(() => ({ data: [] })),
+    client.get('/api/credits/chat-access').catch(() => ({ data: {} })),
   ]);
+  const blurInboundPreviews = Boolean(accessRes.data?.receivedChatLocked);
   return mapConversationsToContacts(convRes.data || [], {
     myUserId,
     t,
     callRequests: callRes.data || [],
+    blurInboundPreviews,
   });
 }

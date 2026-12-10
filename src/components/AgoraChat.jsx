@@ -1468,6 +1468,12 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
     const busy = unlockingMediaId === String(msg.id);
     const label =
       type === 'voice' ? 'VIEW VOICE' : type === 'video' ? 'VIEW VIDEO' : 'VIEW PHOTO';
+    const src =
+      type === 'image'
+        ? msg.mediaUrl || msg.media_url
+        : type === 'video'
+          ? VIDEO_THUMBNAIL_URL
+          : null;
     return (
       <button
         type="button"
@@ -1483,36 +1489,34 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
             handleUnlockChatMedia(msg);
           }
         }}
-        className="relative w-48 h-48 max-w-full rounded-lg overflow-hidden border border-gray-300 cursor-pointer focus:outline-none focus:ring-2 focus:ring-red-500/50"
+        className="relative w-full max-w-full rounded-lg overflow-visible cursor-pointer focus:outline-none focus:ring-2 focus:ring-red-500/50 bg-transparent border-0 p-0"
       >
-        {type === 'image' && (msg.mediaUrl || msg.media_url) ? (
+        {src ? (
           <img
-            src={msg.mediaUrl || msg.media_url}
+            src={src}
             alt=""
-            className="absolute inset-0 w-full h-full object-cover"
-            style={{ filter: 'blur(8px)', transform: 'scale(1.08)' }}
+            className="w-full max-w-full rounded-lg block"
+            style={{
+              filter: 'blur(12px)',
+              transform: 'scale(1.02)',
+              maxHeight: 'min(70vh, 520px)',
+              width: '100%',
+              height: 'auto',
+              objectFit: 'contain',
+            }}
           />
-        ) : type === 'video' ? (
-          <>
-            <img
-              src={VIDEO_THUMBNAIL_URL}
-              alt=""
-              className="absolute inset-0 w-full h-full object-cover"
-              style={{ filter: 'blur(6px)' }}
-            />
-            <div className="absolute inset-0 bg-black/40" />
-          </>
         ) : (
           <div
-            className="absolute inset-0"
+            className="w-full min-h-[160px] rounded-lg"
             style={{
               background: 'linear-gradient(135deg, #bbf7d0 0%, #86efac 50%, #4ade80 100%)',
+              filter: 'blur(6px)',
             }}
           />
         )}
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/25">
-          <img src="/lock_icon.png" alt="Locked" className="w-16 h-16 object-contain" />
-          <span className="text-white text-xs font-semibold uppercase tracking-wide bg-red-600/90 px-3 py-1 rounded">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 pointer-events-none">
+          <img src="/lock_icon.png" alt="Locked" className="w-14 h-14 object-contain drop-shadow" />
+          <span className="text-xs font-semibold uppercase tracking-wide text-red-700 bg-white/90 px-3 py-1 rounded shadow-sm">
             {busy ? '...' : label}
           </span>
         </div>
@@ -1642,30 +1646,30 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
     }
 
     if (msg.contentLocked) {
+      const fullText = displayText || msg.text || '';
       return (
         <button
           type="button"
           onClick={() => openUpgradeModal()}
-          className="text-left w-full focus:outline-none overflow-visible"
+          className="text-left w-full focus:outline-none bg-transparent border-0 p-0 overflow-visible"
         >
           <p
-            className="text-sm leading-relaxed select-none pointer-events-none text-gray-800 whitespace-pre-wrap break-words"
+            className="text-sm leading-relaxed select-none text-gray-800 whitespace-pre-wrap break-words w-full"
             style={{
-              filter: 'blur(6px)',
+              filter: 'blur(7px)',
               userSelect: 'none',
-              padding: '6px 4px',
-              margin: '-6px -4px',
-              overflow: 'visible',
+              // Extra padding so blur edges are not clipped to a “small strip”
+              padding: '2px 0',
             }}
             aria-hidden
           >
-            {displayText || msg.text || 'This message is locked until you upgrade'}
+            {fullText}
           </p>
         </button>
       );
     }
 
-    return <p className="text-sm leading-relaxed">{displayText ?? msg.text}</p>;
+    return <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">{displayText ?? msg.text}</p>;
   };
 
   const renderLockedMediaModal = () => {
@@ -1882,7 +1886,9 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                         />
                       ) : (
                       <div
-                        className={`max-w-[70%] rounded-2xl px-4 py-2.5 ${
+                        className={`rounded-2xl px-4 py-2.5 ${
+                          msg.contentLocked ? 'max-w-[92%] overflow-visible' : 'max-w-[70%] overflow-hidden'
+                        } ${
                           isOwn
                             ? 'bg-white text-black'
                             : 'bg-white text-black'
@@ -2333,7 +2339,9 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                     />
                   ) : (
                   <div
-                    className={`max-w-[70%] rounded-lg px-4 py-2 ${
+                    className={`rounded-lg px-4 py-2 ${
+                      msg.contentLocked ? 'max-w-[92%] overflow-visible' : 'max-w-[70%] overflow-hidden'
+                    } ${
                       isOwn
                         ? 'bg-white text-black'
                         : 'bg-white text-black'

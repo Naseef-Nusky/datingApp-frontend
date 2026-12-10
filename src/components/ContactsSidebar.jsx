@@ -86,7 +86,7 @@ const ContactsSidebar = ({
               return (
                 <div
                   key={contact.id || `contact-${contact.name}`}
-                  className={`flex items-center space-x-3 p-3 hover:bg-gray-50 rounded-lg cursor-pointer transition group ${
+                  className={`flex items-start space-x-3 p-3 hover:bg-gray-50 rounded-lg cursor-pointer transition group ${
                     isBirthday ? 'bg-blue-50' : ''
                   }`}
                   onClick={() => onContactClick(contact)}
@@ -142,9 +142,11 @@ const ContactsSidebar = ({
                     <p
                       className={`text-sm ${
                         contact.messageLocked
-                          ? 'whitespace-pre-wrap break-words'
-                          : 'truncate'
-                      } ${isCallMessage ? 'text-gray-500 italic' : 'text-gray-600'}`}
+                          ? 'text-gray-700'
+                          : isCallMessage
+                            ? 'text-gray-500 italic truncate'
+                            : 'text-gray-600 truncate'
+                      }`}
                     >
                       {typingUsers.has(String(contact.id)) ? (
                         <span className="text-gray-500 italic">{t('sidebar.typing')}</span>
@@ -155,15 +157,10 @@ const ContactsSidebar = ({
                         </span>
                       ) : contact.messageLocked ? (
                         <span
-                          className="block w-full select-none whitespace-pre-wrap break-words"
-                          style={{
-                            filter: 'blur(4px)',
-                            userSelect: 'none',
-                            padding: '4px 2px',
-                            margin: '-4px -2px',
-                            overflow: 'visible',
-                          }}
+                          className="block w-full whitespace-pre-wrap break-words select-none leading-snug overflow-visible"
+                          style={{ filter: 'blur(5px)', userSelect: 'none' }}
                           aria-hidden
+                          title="Upgrade to read"
                         >
                           {contact.message || t('sidebar.noMessagesYet')}
                         </span>
