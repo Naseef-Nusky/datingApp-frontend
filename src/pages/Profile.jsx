@@ -28,6 +28,7 @@ import {
 } from '../utils/chatRequests';
 import { useInsufficientCreditsHandler } from '../hooks/useInsufficientCreditsHandler';
 import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
+import { photoSrc, prefetchPhotos } from '../utils/mediaUrl';
 
 const Profile = () => {
   const { id } = useParams();
@@ -409,6 +410,8 @@ const Profile = () => {
       setLoading(true);
       const response = await axios.get(`/api/profiles/${id}`);
       setProfile(response.data);
+      // Warm cache for 2nd/3rd gallery photos so swipe/open is fast
+      prefetchPhotos(response.data?.photos || []);
     } catch (error) {
       console.error('Fetch profile error:', error);
     } finally {
@@ -818,9 +821,11 @@ const Profile = () => {
                   <div className="relative">
                     {mainPhoto ? (
                       <img
-                        src={mainPhoto.url}
+                        src={photoSrc(mainPhoto)}
                         alt={profile.firstName}
                         className="w-24 h-24 sm:w-32 sm:h-32 lg:w-48 lg:h-48 object-cover border-2 sm:border-4 border-white shadow-xl rounded cursor-pointer hover:opacity-90 transition"
+                        decoding="async"
+                        fetchPriority="high"
                         onClick={() => {
                           if (profile.photos && profile.photos.length > 0) {
                             setSelectedPhotoIndex(0);
@@ -987,9 +992,11 @@ const Profile = () => {
                   {photoCount > 0 ? (
                     <>
                       <img
-                        src={mainPhoto?.url}
+                        src={photoSrc(mainPhoto)}
                         alt="Photos"
                         className="w-full h-full object-cover cursor-pointer hover:opacity-90 transition"
+                        decoding="async"
+                        loading="eager"
                         onClick={() => {
                           if (profile.photos && profile.photos.length > 0) {
                             setSelectedPhotoIndex(0);

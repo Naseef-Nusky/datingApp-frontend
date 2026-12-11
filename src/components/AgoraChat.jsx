@@ -1455,7 +1455,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
         <button
           type="button"
           onClick={() => openUpgradeModal()}
-          className="w-full bg-red-600 hover:bg-red-700 text-white font-bold uppercase tracking-wide py-3.5 rounded-xl shadow-md transition"
+          className="w-full bg-gradient-nex hover:opacity-90 text-white font-bold uppercase tracking-wide py-3.5 rounded-xl shadow-md transition"
         >
           Upgrade Account
         </button>

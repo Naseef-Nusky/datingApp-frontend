@@ -1,25 +1,50 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { FaTimes, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
+import { photoSrc } from '../utils/mediaUrl';
 
 const ProfilePhotoViewer = ({ isOpen, onClose, photos, initialIndex = 0, profileName }) => {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
+  const [loaded, setLoaded] = useState(false);
 
-  // Update current index when initialIndex changes
+  const totalPhotos = photos?.length || 0;
+  const currentPhoto = photos?.[currentIndex];
+  const photoUrl = photoSrc(currentPhoto);
+
+  const preloadAround = useCallback(
+    (index) => {
+      if (!photos?.length) return;
+      [index, index + 1, index - 1, index + 2].forEach((i) => {
+        const idx = ((i % totalPhotos) + totalPhotos) % totalPhotos;
+        const src = photoSrc(photos[idx]);
+        if (!src) return;
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = src;
+      });
+    },
+    [photos, totalPhotos]
+  );
+
   useEffect(() => {
-    if (isOpen && initialIndex !== null) {
+    if (isOpen && initialIndex != null) {
       setCurrentIndex(initialIndex);
     }
   }, [isOpen, initialIndex]);
 
-  // Handle keyboard navigation
+  useEffect(() => {
+    if (!isOpen) return;
+    setLoaded(false);
+    preloadAround(currentIndex);
+  }, [isOpen, currentIndex, preloadAround]);
+
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyPress = (e) => {
       if (e.key === 'ArrowLeft') {
-        handlePrevious();
+        setCurrentIndex((prev) => (prev > 0 ? prev - 1 : totalPhotos - 1));
       } else if (e.key === 'ArrowRight') {
-        handleNext();
+        setCurrentIndex((prev) => (prev < totalPhotos - 1 ? prev + 1 : 0));
       } else if (e.key === 'Escape') {
         onClose();
       }
@@ -27,13 +52,9 @@ const ProfilePhotoViewer = ({ isOpen, onClose, photos, initialIndex = 0, profile
 
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
-  }, [isOpen, currentIndex, photos?.length]);
+  }, [isOpen, totalPhotos, onClose]);
 
   if (!isOpen || !photos || photos.length === 0) return null;
-
-  const currentPhoto = photos[currentIndex];
-  const photoUrl = typeof currentPhoto === 'string' ? currentPhoto : currentPhoto?.url;
-  const totalPhotos = photos.length;
 
   const handlePrevious = () => {
     setCurrentIndex((prev) => (prev > 0 ? prev - 1 : totalPhotos - 1));
@@ -45,7 +66,6 @@ const ProfilePhotoViewer = ({ isOpen, onClose, photos, initialIndex = 0, profile
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-95 z-50 flex items-center justify-center">
-      {/* Close Button - Top Right */}
       <button
         onClick={onClose}
         className="absolute top-4 right-4 text-white hover:text-gray-300 z-20 bg-black bg-opacity-50 rounded-full p-3 transition hover:bg-opacity-70"
@@ -54,9 +74,7 @@ const ProfilePhotoViewer = ({ isOpen, onClose, photos, initialIndex = 0, profile
         <FaTimes size={24} />
       </button>
 
-      {/* Photo Container */}
       <div className="relative w-full h-full flex items-center justify-center p-4">
-        {/* Previous Button */}
         {totalPhotos > 1 && (
           <button
             onClick={handlePrevious}
@@ -67,19 +85,29 @@ const ProfilePhotoViewer = ({ isOpen, onClose, photos, initialIndex = 0, profile
           </button>
         )}
 
-        {/* Photo Display */}
-        <div className="flex items-center justify-center w-full h-full">
+        <div className="flex items-center justify-center w-full h-full relative">
+          {!loaded && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="w-10 h-10 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+            </div>
+          )}
           <img
+            key={photoUrl}
             src={photoUrl}
             alt={`${profileName || 'Profile'} photo ${currentIndex + 1}`}
-            className="max-w-full max-h-full object-contain"
+            className={`max-w-full max-h-full object-contain transition-opacity duration-200 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`}
+            decoding="async"
+            fetchPriority="high"
+            onLoad={() => setLoaded(true)}
             onError={(e) => {
+              setLoaded(true);
               e.target.src = 'https://via.placeholder.com/800x600?text=Photo+Not+Available';
             }}
           />
         </div>
 
-        {/* Next Button */}
         {totalPhotos > 1 && (
           <button
             onClick={handleNext}
@@ -91,18 +119,17 @@ const ProfilePhotoViewer = ({ isOpen, onClose, photos, initialIndex = 0, profile
         )}
       </div>
 
-      {/* Photo Counter - Bottom Center */}
       {totalPhotos > 1 && (
         <div className="absolute bottom-8 left-1/2 transform -translate-x-1/2 text-white bg-black bg-opacity-50 rounded-full px-4 py-2 text-sm font-semibold z-20">
           {currentIndex + 1} / {totalPhotos}
         </div>
       )}
 
-      {/* Photo Thumbnails - Bottom (optional, can be added later) */}
       {totalPhotos > 1 && totalPhotos <= 10 && (
         <div className="absolute bottom-20 left-1/2 transform -translate-x-1/2 flex items-center space-x-2 z-20">
           {photos.map((photo, index) => {
-            const thumbUrl = typeof photo === 'string' ? photo : photo?.url;
+            const thumbUrl = photoSrc(photo);
+            const nearby = Math.abs(index - currentIndex) <= 1;
             return (
               <button
                 key={index}
@@ -117,6 +144,8 @@ const ProfilePhotoViewer = ({ isOpen, onClose, photos, initialIndex = 0, profile
                   src={thumbUrl}
                   alt={`Thumbnail ${index + 1}`}
                   className="w-full h-full object-cover"
+                  loading={nearby ? 'eager' : 'lazy'}
+                  decoding="async"
                 />
               </button>
             );
