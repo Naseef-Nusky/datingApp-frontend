@@ -2,7 +2,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useRefillModal } from '../context/RefillModalContext';
-import { FaSearch, FaInbox, FaHeart, FaComments, FaBell, FaEnvelope, FaTimes, FaGift, FaCoins, FaBars } from 'react-icons/fa';
+import { FaSearch, FaInbox, FaHeart, FaComments, FaBell, FaEnvelope, FaTimes, FaGift, FaBars } from 'react-icons/fa';
 import { Heart as LucideHeart, Users, Rose, CheckCircle, Smile } from 'lucide-react';
 import ContactsSidebar from './ContactsSidebar';
 import axios from 'axios';
@@ -30,6 +30,7 @@ import {
   acceptChatRequestAndNavigate,
 } from '../utils/chatRequests';
 import { isRegistrationRoute } from '../utils/routePaths';
+import CreditsOfferButton from './CreditsOfferButton';
 
 const Header = () => {
   const { user } = useAuth();
@@ -441,13 +442,10 @@ const Header = () => {
                 </Link>
                 {/* Upgrade / Refill button (hidden for streamers/talents) */}
                 {!(user.userType === 'streamer' || user.userType === 'talent') && (
-                  <button
-                    type="button"
+                  <CreditsOfferButton
                     onClick={handleRefillOrUpgrade}
-                    className="bg-gradient-nex text-white px-4 py-2 rounded hover:opacity-90 transition"
-                  >
-                    {hasActiveSubscription(user) ? t('common.refillAccount') : t('common.upgradeAccount')}
-                  </button>
+                    fallbackLabel={hasActiveSubscription(user) ? t('common.refillAccount') : t('common.upgradeAccount')}
+                  />
                 )}
               </div>
 
@@ -513,14 +511,11 @@ const Header = () => {
 
                 {/* 5. Upgrade/Refill Account Icon - opens appropriate modal (hidden for streamers/talents) */}
                 {!(user.userType === 'streamer' || user.userType === 'talent') && (
-                  <button
-                    type="button"
+                  <CreditsOfferButton
+                    compact
                     onClick={handleRefillOrUpgrade}
-                    className="text-white hover:text-nex-orange transition p-1.5 sm:p-2"
-                    title={hasActiveSubscription(user) ? t('common.refillAccount') : t('common.upgradeAccount')}
-                  >
-                    <FaCoins className="text-lg sm:text-xl" />
-                  </button>
+                    fallbackLabel={hasActiveSubscription(user) ? t('common.refillAccount') : t('common.upgradeAccount')}
+                  />
                 )}
 
                 {/* Profile Dropdown */}

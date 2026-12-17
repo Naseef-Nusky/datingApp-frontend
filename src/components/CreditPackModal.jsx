@@ -1,74 +1,116 @@
-import { useEffect, useState } from 'react';
-import { FaTimes, FaApple, FaGoogle, FaBitcoin, FaCreditCard, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
+import { useEffect, useMemo, useState } from 'react';
+import { FaTimes } from 'react-icons/fa';
 import axios from 'axios';
+import CreditCostsPanel from './CreditCostsPanel';
+import { formatOfferCountdown, refillOffLabel, refillWasPrice } from '../utils/offerCountdown';
+import { liveCreditSettingsRequest, subscribeCreditSettingsRefresh } from '../utils/creditSettingsLive';
 
-// Default refill credit packs; can be overridden by CRM config
 const DEFAULT_REFILL_PACKS = [
-  { id: 'p20', credits: 20, price: 16, saveLabel: 'SAVE 20%', badge: 'BESTSELLER', imageUrl: '' },
-  { id: 'p50', credits: 50, price: 39, saveLabel: 'SAVE 17%', badge: '', imageUrl: '' },
-  { id: 'p160', credits: 160, price: 99, saveLabel: 'SAVE 16%', badge: '', imageUrl: '' },
-  { id: 'p1000', credits: 1000, price: 480, saveLabel: 'SAVE 16%', badge: 'BEST VALUE', imageUrl: '' },
+  { id: 'p20', credits: 20, price: 12, offPercent: 25, offLabel: '25% OFF', wasPrice: 16 },
+  { id: 'p60', credits: 60, price: 33, offPercent: 25, offLabel: '25% OFF', wasPrice: 44 },
+  { id: 'p175', credits: 175, price: 86, badge: 'POPULAR', offPercent: 25, offLabel: '25% OFF', wasPrice: 114.67 },
+  { id: 'p420', credits: 420, price: 194, offPercent: 25, offLabel: '25% OFF', wasPrice: 258.67 },
+  { id: 'p1000', credits: 1000, price: 425, badge: 'BEST VALUE', offPercent: 25, offLabel: '25% OFF', wasPrice: 566.67 },
 ];
 
-const CreditPackModal = ({ isOpen, onClose, onCreditsAdded, requiredCredits = 0, returnPath = null }) => {
+const DEFAULT_OFFER = {
+  enabled: true,
+  buttonText: '25%+ OFF CREDITS',
+  showTimer: false,
+  endsAt: '',
+};
+
+function isLegacyPacks(packs) {
+  const ids = (packs || []).map((pack) => String(pack?.id || ''));
+  const prices = (packs || []).map((pack) => Number(pack?.price));
+  return ids.includes('p50') || ids.includes('p160') || prices.includes(16) || prices.includes(39);
+}
+
+function money(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(2) : '0.00';
+}
+
+const CreditPackModal = ({ isOpen, onClose, requiredCredits = 0, returnPath = null }) => {
   const [packs, setPacks] = useState(DEFAULT_REFILL_PACKS);
-  const [selectedPackId, setSelectedPackId] = useState(DEFAULT_REFILL_PACKS[0]?.id || null);
+  const [selectedPackId, setSelectedPackId] = useState(DEFAULT_REFILL_PACKS[2]?.id || DEFAULT_REFILL_PACKS[0]?.id);
   const [purchasing, setPurchasing] = useState(false);
   const [error, setError] = useState(null);
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [showCosts, setShowCosts] = useState(false);
+  const [offer, setOffer] = useState(DEFAULT_OFFER);
+  const [remaining, setRemaining] = useState('');
 
   useEffect(() => {
-    if (!isOpen) return;
-    const apiUrl = import.meta.env.VITE_API_URL || '';
-    axios
-      .get(`${apiUrl}/api/credits/refill-packs`)
-      .then((res) => {
-        if (Array.isArray(res.data?.packs) && res.data.packs.length) {
-          setPacks(res.data.packs);
-          setSelectedPackId(res.data.packs[0]?.id || res.data.packs[0]?.credits?.toString() || null);
-        }
-      })
-      .catch(() => {
-        // fallback to defaults
-      });
+    if (!isOpen) return undefined;
+    setShowCosts(false);
+    setError(null);
+    let cancelled = false;
+    const load = () => {
+      axios
+        .get('/api/credits/refill-packs', liveCreditSettingsRequest())
+        .then((res) => {
+          if (cancelled) return;
+          if (Array.isArray(res.data?.packs) && res.data.packs.length && !isLegacyPacks(res.data.packs)) {
+            setPacks(res.data.packs);
+          } else {
+            setPacks(DEFAULT_REFILL_PACKS);
+          }
+        })
+        .catch(() => {});
+      axios
+        .get('/api/credits/offer-banner', liveCreditSettingsRequest())
+        .then((res) => {
+          if (!cancelled && res.data) setOffer({ ...DEFAULT_OFFER, ...res.data });
+        })
+        .catch(() => {});
+    };
+    load();
+    const unsubscribe = subscribeCreditSettingsRefresh(load);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen) return;
-    if (!Array.isArray(packs) || packs.length === 0) return;
-
-    const minimumCredits = Math.max(0, Number(requiredCredits) || 0);
-    const eligiblePacks = minimumCredits > 0
-      ? packs.filter((p) => (Number(p?.credits) || 0) >= minimumCredits)
-      : packs;
-    const packsToShow = eligiblePacks.length > 0 ? eligiblePacks : packs;
-    if (packsToShow.length === 0) return;
-
-    const selectedIsStillVisible = packsToShow.some((p) => p.id === selectedPackId);
-    if (!selectedIsStillVisible) {
-      setSelectedPackId(packsToShow[0].id);
+    if (!isOpen || !offer.showTimer || !offer.endsAt) {
+      setRemaining('');
+      return undefined;
     }
-  }, [isOpen, packs, requiredCredits, selectedPackId]);
+    const tick = () => setRemaining(formatOfferCountdown(offer.endsAt));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [isOpen, offer.showTimer, offer.endsAt]);
+
+  const minimumCredits = Math.max(0, Number(requiredCredits) || 0);
+  const packsToShow = useMemo(() => {
+    const eligible = minimumCredits > 0
+      ? packs.filter((pack) => (Number(pack?.credits) || 0) >= minimumCredits)
+      : packs;
+    return eligible.length ? eligible : packs;
+  }, [packs, minimumCredits]);
+
+  useEffect(() => {
+    if (!isOpen || !packsToShow.length) return;
+    const stillVisible = packsToShow.some((pack) => pack.id === selectedPackId);
+    if (!stillVisible) {
+      const preferred = packsToShow.find((pack) => pack.id === 'p175') || packsToShow[0];
+      setSelectedPackId(preferred.id);
+    }
+  }, [isOpen, packsToShow, selectedPackId]);
 
   if (!isOpen) return null;
 
-  const minimumCredits = Math.max(0, Number(requiredCredits) || 0);
-  const eligiblePacks = minimumCredits > 0
-    ? (packs || []).filter((p) => (Number(p?.credits) || 0) >= minimumCredits)
-    : (packs || []);
-  const packsToShow = eligiblePacks.length > 0 ? eligiblePacks : (packs || []);
-  const selectedPack = packsToShow.find((p) => p.id === selectedPackId) || packsToShow[0];
-  const maxStart = Math.max(0, (packsToShow?.length || 0) - 3);
-  const clampedIndex = Math.min(currentIndex, maxStart);
-  const visiblePacks = (packsToShow || []).slice(clampedIndex, clampedIndex + 3);
+  const selectedPack = packsToShow.find((pack) => pack.id === selectedPackId) || packsToShow[0];
+  const offerText = offer.buttonText || DEFAULT_OFFER.buttonText;
 
   const handlePurchase = async () => {
     if (!selectedPack) return;
     setError(null);
     setPurchasing(true);
     try {
-      const apiUrl = import.meta.env.VITE_API_URL || '';
-      const { data } = await axios.post(`${apiUrl}/api/credits/refill-checkout-session`, {
+      const { data } = await axios.post('/api/credits/refill-checkout-session', {
         packId: selectedPack.id,
         returnPath: returnPath || undefined,
       });
@@ -87,173 +129,158 @@ const CreditPackModal = ({ isOpen, onClose, onCreditsAdded, requiredCredits = 0,
         setError('Payment is not configured. Please try again later.');
         return;
       }
-      const msg = err.response?.data?.message || 'Failed to start checkout';
-      setError(msg);
+      setError(err.response?.data?.message || 'Failed to start checkout');
     } finally {
       setPurchasing(false);
     }
   };
 
-  const payWith = () => {
-    if (!selectedPack) {
-      setError('Please select a credit pack first.');
-      return;
-    }
-    handlePurchase();
-  };
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4 bg-black/55" onClick={onClose}>
       <div
-        className="relative bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[calc(90*var(--vh))] overflow-y-auto"
+        className="relative bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[calc(92*var(--vh))] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-start justify-between px-6 pt-6 pb-4 border-b border-gray-200">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-bold text-gray-900">
-              Purchase Credits and continue communicating!
-            </h2>
+        <div className="flex items-start justify-between px-5 sm:px-7 pt-6 pb-4 border-b border-[#E4DCEB]">
+          <div className="min-w-0">
+            <h2 className="text-2xl font-bold text-[#1A1224]">Top up your Credits</h2>
+            {offer.enabled ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-[#1A1224]">
+                <span>Use your {offerText} on all Credit packs{remaining ? ' within:' : '.'}</span>
+                {remaining ? (
+                  <span className="rounded-md bg-[#F8E7A1] px-2 py-0.5 font-bold tabular-nums text-[#C2410C]">
+                    {remaining}
+                  </span>
+                ) : null}
+              </div>
+            ) : (
+              <p className="mt-1 text-sm text-[#6B6280]">
+                Use Credits for messaging, video calls and other features.
+              </p>
+            )}
             {minimumCredits > 0 && (
-              <p className="mt-2 text-sm font-semibold text-red-600">
+              <p className="mt-2 text-sm font-semibold text-[#B5458F]">
                 You need at least {minimumCredits} credits to complete this action.
               </p>
             )}
-            <p className="mt-2 text-xs sm:text-sm text-gray-600 max-w-xl">
-              Communication with Free Users costs: Live Chat — 1 Credit per minute, Offline message — 1 Credit,
-              Email — 10 Credits.&nbsp;
-              <button
-                type="button"
-                className="text-xs font-semibold text-red-600 hover:underline"
-              >
-                Read more
-              </button>
-            </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="ml-3 p-2 rounded-full hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition"
+            className="relative z-20 ml-3 p-2 rounded-full hover:bg-[#F5F2F8] text-[#6B6280]"
             aria-label="Close"
           >
-            <FaTimes className="text-lg" />
+            <FaTimes />
           </button>
         </div>
 
-        {/* Packs */}
-        <div className="px-6 pt-4 pb-2">
-          {error && <p className="text-red-600 text-sm mb-3">{error}</p>}
-          <div className="flex items-center gap-3">
+        <div className="p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-2 gap-7">
+          <div>
+            <p className="text-sm font-semibold text-[#1A1224] mb-3">
+              Save more on bigger packs: lower price per Credit.
+            </p>
+            {error && <p className="text-red-600 text-sm mb-3">{error}</p>}
+            <div className="space-y-2.5">
+              {packsToShow.map((pack) => {
+                const credits = Number(pack.credits) || 0;
+                const price = Number(pack.price) || 0;
+                const wasPrice = refillWasPrice(pack);
+                const active = selectedPack?.id === pack.id;
+                const unit = credits > 0 ? price / credits : 0;
+                const wasUnit = credits > 0 && wasPrice > price ? wasPrice / credits : 0;
+                const offLabel = refillOffLabel(pack);
+                return (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    onClick={() => setSelectedPackId(pack.id)}
+                    className={[
+                      'w-full rounded-xl border px-4 py-3 text-left transition',
+                      active
+                        ? 'border-transparent bg-gradient-vantage text-white shadow-md'
+                        : 'border-[#B5458F]/40 bg-white hover:border-[#5A2D8A]',
+                    ].join(' ')}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={[
+                          'h-5 w-5 rounded-full border flex items-center justify-center',
+                          active ? 'border-white bg-white' : 'border-[#B5458F]',
+                        ].join(' ')}
+                      >
+                        {active && <span className="h-2.5 w-2.5 rounded-full bg-[#5A2D8A]" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className={`text-base font-bold ${active ? 'text-white' : 'text-[#1A1224]'}`}>
+                          {credits} Credits
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {offLabel ? (
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${active ? 'bg-white/20 text-white' : 'bg-[#F3EEF8] text-[#5A2D8A]'}`}>
+                              {offLabel}
+                            </span>
+                          ) : null}
+                          {pack.badge ? (
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${active ? 'bg-white/20 text-white' : 'bg-[#F3EEF8] text-[#5A2D8A]'}`}>
+                              {pack.badge}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className={`text-lg font-bold ${active ? 'text-white' : 'text-[#1A1224]'}`}>
+                          {money(unit)} USD
+                        </div>
+                        {wasUnit > 0 ? (
+                          <div className={`text-xs line-through ${active ? 'text-white/75' : 'text-[#6B6280]'}`}>
+                            {money(wasUnit)} USD per Credit
+                          </div>
+                        ) : (
+                          <div className={`text-xs ${active ? 'text-white/80' : 'text-[#6B6280]'}`}>
+                            per Credit
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-4 text-center text-lg font-semibold text-[#1A1224]">
+              You pay: {money(selectedPack?.price)} USD in total.
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-[#F7F5F9] p-5">
+            <p className="text-sm text-[#6B6280]">
+              Use Credits for messaging, video calls and other features, see what each feature costs.
+            </p>
             <button
               type="button"
-              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-              disabled={clampedIndex === 0}
-              className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              onClick={() => setShowCosts((v) => !v)}
+              className="mt-2 text-sm font-semibold text-[#5A2D8A] hover:underline"
             >
-              <FaChevronLeft />
+              View credit costs
             </button>
+            <CreditCostsPanel open={showCosts} />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 flex-1">
-              {visiblePacks.map((pack) => {
-              const isActive = selectedPackId === pack.id;
-              return (
-                <button
-                  key={pack.id}
-                  type="button"
-                  onClick={() => setSelectedPackId(pack.id)}
-                  className={[
-                    'relative flex flex-col items-stretch rounded-xl border p-4 shadow-sm text-left transition',
-                    isActive
-                      ? 'border-red-500 ring-2 ring-red-200 bg-red-50'
-                      : 'border-gray-200 hover:border-red-400 hover:bg-red-50/40',
-                  ].join(' ')}
-                >
-                  {pack.badge && (
-                    <span
-                      className={`absolute -top-2 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full text-[11px] font-semibold shadow ${
-                        pack.badge === 'BEST VALUE'
-                          ? 'bg-emerald-400 text-emerald-900'
-                          : 'bg-amber-400 text-amber-900'
-                      }`}
-                    >
-                      {pack.badge}
-                    </span>
-                  )}
-                  <div className="mt-1 space-y-1">
-                    {pack.imageUrl && (
-                      <div className="w-full flex justify-center mb-1">
-                        <img
-                          src={pack.imageUrl}
-                          alt={`${pack.credits} Credits`}
-                          className="h-16 w-16 object-contain"
-                          loading="lazy"
-                        />
-                      </div>
-                    )}
-                    <div className="text-sm font-semibold text-gray-900">
-                      {pack.credits} Credits
-                    </div>
-                    <div className="text-[11px] text-gray-500">
-                      {pack.credits > 0 && pack.price > 0 && (
-                        <>
-                          ≈{' '}
-                          <span className="line-through">
-                            {(() => {
-                              const unitNow = pack.price / pack.credits;
-                              const match = String(pack.saveLabel || '').match(/(\d+)%/);
-                              if (!match) return unitNow.toFixed(2);
-                              const percent = parseInt(match[1], 10);
-                              if (!percent || percent >= 100) return unitNow.toFixed(2);
-                              const unitWas = unitNow / (1 - percent / 100);
-                              return unitWas.toFixed(2);
-                            })()}
-                          </span>{' '}
-                          <span className="font-semibold text-gray-800">
-                            {(pack.price / pack.credits).toFixed(2)} USD
-                          </span>{' '}
-                          each
-                        </>
-                      )}
-                    </div>
-                    <div className="pt-1 text-2xl font-bold text-gray-900">
-                      ${pack.price}
-                    </div>
-                    <div className="text-xs font-semibold text-emerald-700">
-                      {pack.saveLabel}
-                    </div>
-                  </div>
-                </button>
-              );
-              })}
+            <div className="mt-5 text-sm text-[#1A1224]">
+              You’ve selected {selectedPack?.credits ?? 0} Credits for {money(selectedPack?.price)} USD.
+              Credits are added to your balance after successful payment.
             </div>
 
             <button
               type="button"
-              onClick={() => setCurrentIndex((i) => Math.min(maxStart, i + 1))}
-              disabled={clampedIndex >= maxStart}
-              className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              onClick={handlePurchase}
+              disabled={purchasing}
+              className="mt-5 w-full rounded-lg bg-gradient-vantage py-3.5 text-sm font-bold tracking-wide text-white hover:opacity-95 disabled:opacity-60"
             >
-              <FaChevronRight />
+              {purchasing ? 'PROCESSING...' : `PAY ${money(selectedPack?.price)} USD`}
             </button>
+            <p className="mt-3 text-xs text-[#6B6280]">
+              Need more credits later? You can buy another pack whenever you like.
+            </p>
           </div>
-        </div>
-
-        {/* Single payment button */}
-        <div className="px-6 pt-4 pb-6 space-y-3">
-          <button
-            type="button"
-            onClick={() => payWith()}
-            disabled={purchasing}
-            className="w-full inline-flex items-center justify-center rounded-lg bg-red-600 py-3 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {purchasing ? 'PROCESSING...' : `PAY ${selectedPack ? `$${selectedPack.price} USD` : ''}`}
-          </button>
-          <p className="text-[11px] text-center text-gray-500">
-            You&apos;ve selected {selectedPack?.credits ?? 0} Credits. They will be added to your balance
-            instantly after successful payment.
-          </p>
         </div>
       </div>
     </div>

@@ -449,6 +449,8 @@ const RegistrationWizard = ({ completeProfileOnly = false, initialProfile = null
             setError('Account created but some photos failed to upload. Add them from your profile.');
           }
         }
+        // Marks the member fully registered and starts the Day 1–5 bot campaign.
+        await axios.put('/api/auth/me/registration-complete');
         setRegisteredUser({
           firstName: formData.firstName,
           email: formData.email,
