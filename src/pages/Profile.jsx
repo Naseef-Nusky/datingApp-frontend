@@ -29,6 +29,7 @@ import {
 import { useInsufficientCreditsHandler } from '../hooks/useInsufficientCreditsHandler';
 import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
 import { photoSrc, prefetchPhotos } from '../utils/mediaUrl';
+import { markTypingUser, clearTypingUser } from '../utils/typingUsers';
 
 const Profile = () => {
   const { id } = useParams();
@@ -48,6 +49,7 @@ const Profile = () => {
   const [callRequests, setCallRequests] = useState([]); // Missed calls
   const [showLessChatRequests, setShowLessChatRequests] = useState(false);
   const [typingUsers, setTypingUsers] = useState(new Set()); // Track which users are typing
+  const typingTimeoutsRef = useRef({});
   const [message, setMessage] = useState('');
   const [showFullBio, setShowFullBio] = useState(false);
   const [showVideoCall, setShowVideoCall] = useState(false);
@@ -284,6 +286,7 @@ const Profile = () => {
       // Listen for new messages
       socket.on('new-message', (data) => {
         console.log('💬 New message received:', data);
+        if (data?.senderId) clearTypingUser(setTypingUsers, typingTimeoutsRef, data.senderId);
         // Refresh contacts to update last message
         fetchContacts();
       });
@@ -292,15 +295,7 @@ const Profile = () => {
       socket.on('user-typing', (data) => {
         console.log('⌨️ User typing:', data);
         if (data.userId && data.userId !== String(user.id)) {
-          setTypingUsers(prev => new Set([...prev, data.userId]));
-          // Clear typing status after 3 seconds
-          setTimeout(() => {
-            setTypingUsers(prev => {
-              const newSet = new Set(prev);
-              newSet.delete(data.userId);
-              return newSet;
-            });
-          }, 3000);
+          markTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
         }
       });
 
@@ -308,11 +303,7 @@ const Profile = () => {
       socket.on('user-stopped-typing', (data) => {
         console.log('⌨️ User stopped typing:', data);
         if (data.userId && data.userId !== String(user.id)) {
-          setTypingUsers(prev => {
-            const newSet = new Set(prev);
-            newSet.delete(data.userId);
-            return newSet;
-          });
+          clearTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
         }
       });
 
@@ -397,6 +388,14 @@ const Profile = () => {
     }, 10000); // Refresh every 10 seconds
 
     return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const onSubscriptionUpdated = () => {
+      fetchContacts();
+    };
+    window.addEventListener('subscription-updated', onSubscriptionUpdated);
+    return () => window.removeEventListener('subscription-updated', onSubscriptionUpdated);
   }, []);
 
   useEffect(() => {
@@ -537,6 +536,7 @@ const Profile = () => {
         messageType: 'text',
       });
       setMessage('');
+      if (fetchUser) fetchUser();
       // Show success message or notification
     } catch (error) {
       console.error('Send message error:', error);
@@ -1160,7 +1160,7 @@ const Profile = () => {
 
           {/* Chat Window - Middle Panel (when chat is open) */}
           {showChat && user?.id && (
-            <div className="w-full min-w-0 max-w-[100vw] lg:w-[56%] overflow-hidden flex flex-col min-h-0 max-lg:fixed max-lg:inset-x-0 max-lg:top-[calc(3.75rem+env(safe-area-inset-top,0px))] max-lg:bottom-0 max-lg:z-40 max-lg:pb-[env(safe-area-inset-bottom,0px)] lg:sticky lg:top-[calc(3.75rem+env(safe-area-inset-top,0px))] lg:h-[calc(100dvh-3.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] lg:max-h-[calc(100dvh-3.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]">
+            <div className="w-full min-w-0 max-w-[100vw] lg:w-[56%] overflow-hidden flex flex-col min-h-0 max-lg:fixed max-lg:inset-x-0 max-lg:top-[calc(3.75rem+env(safe-area-inset-top,0px))] max-lg:bottom-[var(--mobile-bottom-nav,0px)] max-lg:z-40 lg:sticky lg:top-[calc(3.75rem+env(safe-area-inset-top,0px))] lg:h-[calc(100dvh-3.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] lg:max-h-[calc(100dvh-3.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]">
               <div className="bg-white h-full min-h-0 rounded-lg shadow-lg border border-gray-200 overflow-hidden flex flex-col">
                 <AgoraChat
                   userId={user.id}
@@ -1178,7 +1178,7 @@ const Profile = () => {
 
           {/* Email Composer - Middle Panel (when email composer is open) */}
           {showEmailComposer && profile && (
-            <div className="w-full min-w-0 max-w-[100vw] lg:w-[56%] overflow-hidden flex flex-col min-h-0 max-lg:fixed max-lg:inset-x-0 max-lg:top-[calc(3.75rem+env(safe-area-inset-top,0px))] max-lg:bottom-0 max-lg:z-40 max-lg:pb-[env(safe-area-inset-bottom,0px)] lg:sticky lg:top-[calc(3.75rem+env(safe-area-inset-top,0px))] lg:h-[calc(100dvh-3.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] lg:max-h-[calc(100dvh-3.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]">
+            <div className="w-full min-w-0 max-w-[100vw] lg:w-[56%] overflow-hidden flex flex-col min-h-0 max-lg:fixed max-lg:inset-x-0 max-lg:top-[calc(3.75rem+env(safe-area-inset-top,0px))] max-lg:bottom-[var(--mobile-bottom-nav,0px)] max-lg:z-40 lg:sticky lg:top-[calc(3.75rem+env(safe-area-inset-top,0px))] lg:h-[calc(100dvh-3.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] lg:max-h-[calc(100dvh-3.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]">
               <ProfileEmailComposer
                 profile={profile}
                 onClose={() => setShowEmailComposer(false)}

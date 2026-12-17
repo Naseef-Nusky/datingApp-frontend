@@ -15,7 +15,13 @@ const raw = import.meta.env.VITE_API_URL || '';
 axios.defaults.baseURL = raw.replace(/\/$/, '');
 
 axios.interceptors.response.use(
-  (r) => r,
+  (response) => {
+    const credits = Number(response?.data?.senderCreditsBalance);
+    if (Number.isFinite(credits)) {
+      window.dispatchEvent(new CustomEvent('credits-updated', { detail: { credits } }));
+    }
+    return response;
+  },
   (err) => {
     if (err.response?.status === 503 && err.response?.data?.code === 'MAINTENANCE') {
       const d = err.response.data || {};

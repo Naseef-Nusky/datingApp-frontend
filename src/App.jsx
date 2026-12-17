@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { useLocation } from 'react-router-dom';
 import axios from 'axios';
@@ -70,7 +70,43 @@ function ScrollToTop() {
 
 function AppShell() {
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, fetchUser } = useAuth();
+  const { t } = useLanguage();
+  const upgradeHandledRef = useRef(null);
+
+  // Confirm Stripe upgrade on whatever page checkout returns to, then refresh the member.
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    const params = new URLSearchParams(location.search);
+    const sessionId = params.get('session_id');
+    if (params.get('upgrade') !== 'success' || !sessionId) return undefined;
+
+    const key = `upgrade-${sessionId}`;
+    if (upgradeHandledRef.current === key) return undefined;
+    upgradeHandledRef.current = key;
+
+    const nextParams = new URLSearchParams(location.search);
+    nextParams.delete('upgrade');
+    nextParams.delete('session_id');
+    const nextQuery = nextParams.toString();
+    window.history.replaceState({}, '', `${location.pathname}${nextQuery ? `?${nextQuery}` : ''}`);
+
+    const apiUrl = import.meta.env.VITE_API_URL || '';
+    axios
+      .post(`${apiUrl}/api/credits/confirm-payment`, { session_id: sessionId })
+      .then(() => fetchUser())
+      .then(() => {
+        window.dispatchEvent(new CustomEvent('subscription-updated'));
+        alert(t('dashboard.paymentSuccess'));
+      })
+      .catch((err) => {
+        upgradeHandledRef.current = null;
+        const msg = err.response?.data?.message || 'Could not confirm payment. Credits may still be applied.';
+        alert(msg);
+      });
+
+    return undefined;
+  }, [user?.id, location.search, location.pathname, fetchUser, t]);
 
   useEffect(() => {
     const lang = localStorage.getItem('app_language') || localStorage.getItem('selectedLanguage') || 'en';
@@ -104,7 +140,7 @@ function AppShell() {
       {showInactivityModal && (
         <InactivityModal onContinue={resetInactivity} />
       )}
-      <div className="flex-1">
+      <div className="flex-1 app-main">
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />

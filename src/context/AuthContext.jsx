@@ -1,6 +1,7 @@
 import { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
 import axios from 'axios';
 import { autoRegisterInChat } from '../utils/autoRegisterChat';
+import { connectAppSocket } from '../utils/socketServerUrl';
 
 const AuthContext = createContext();
 
@@ -30,6 +31,44 @@ export const AuthProvider = ({ children }) => {
     } else {
       setLoading(false);
     }
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    const refreshOnFocus = () => {
+      fetchUser();
+    };
+    const refreshOnVisible = () => {
+      if (document.visibilityState === 'visible') fetchUser();
+    };
+    window.addEventListener('focus', refreshOnFocus);
+    document.addEventListener('visibilitychange', refreshOnVisible);
+    return () => {
+      window.removeEventListener('focus', refreshOnFocus);
+      document.removeEventListener('visibilitychange', refreshOnVisible);
+    };
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    const socket = connectAppSocket();
+    const onCreditsUpdated = (payload) => {
+      const credits = Number(payload?.credits);
+      if (!Number.isFinite(credits)) {
+        fetchUser();
+        return;
+      }
+      setUser((prev) => (prev ? { ...prev, credits } : prev));
+    };
+    const onWindowCreditsUpdated = (event) => {
+      onCreditsUpdated(event?.detail || {});
+    };
+    socket.on('credits-updated', onCreditsUpdated);
+    window.addEventListener('credits-updated', onWindowCreditsUpdated);
+    return () => {
+      socket.off('credits-updated', onCreditsUpdated);
+      window.removeEventListener('credits-updated', onWindowCreditsUpdated);
+    };
   }, [token]);
 
   const fetchUser = async () => {

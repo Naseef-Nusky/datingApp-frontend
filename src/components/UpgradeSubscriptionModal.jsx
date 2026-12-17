@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FaCheck, FaTimes, FaComment, FaPaperPlane, FaCoins } from 'react-icons/fa';
+import { FaCheck, FaTimes, FaComment, FaPaperPlane, FaCoins, FaWallet, FaInfinity } from 'react-icons/fa';
 import axios from 'axios';
 import CreditCostsPanel from './CreditCostsPanel';
 import { liveCreditSettingsRequest, subscribeCreditSettingsRefresh } from '../utils/creditSettingsLive';
@@ -15,8 +15,23 @@ const DEFAULT_BONUSES = [
   { iconType: 'comment', bold: 'Go beyond small talk', rest: 'Find out what you have in common and see if there’s a spark.' },
   { iconType: 'infinity', bold: 'Pick up where you left off', rest: 'Keep your messages together so it’s easy to find a conversation and jump back in.' },
   { iconType: 'coins', bold: 'Use your credits your way', rest: 'Keep chatting, send a virtual gift, or take the conversation to a video call.' },
-  { iconType: 'coins', bold: 'Top up whenever you like', rest: 'If you need more credits, you can buy another pack whenever you’re ready.' },
+  { iconType: 'wallet', bold: 'Top up whenever you like', rest: 'If you need more credits, you can buy another pack whenever you’re ready.' },
 ];
+
+const BONUS_ICON_FALLBACKS = ['paperplane', 'comment', 'infinity', 'coins', 'wallet'];
+
+function uniqueBonusIcons(bonuses) {
+  const seen = new Set();
+  return (bonuses || []).map((item, idx) => {
+    let iconType = String(item?.iconType || BONUS_ICON_FALLBACKS[idx] || 'wallet');
+    if (iconType === 'coins' && /top up/i.test(String(item?.bold || ''))) iconType = 'wallet';
+    if (seen.has(iconType)) {
+      iconType = BONUS_ICON_FALLBACKS.find((candidate) => !seen.has(candidate)) || 'wallet';
+    }
+    seen.add(iconType);
+    return { ...item, iconType };
+  });
+}
 
 function isLegacyPacks(packs) {
   return (packs || []).some((pack) => ['19.99', '149', '299'].includes(String(pack?.price)));
@@ -39,15 +54,18 @@ function perDayForPack(pack) {
 }
 
 function renderBonusIcon(iconType) {
+  const iconClass = 'text-white text-sm';
   switch (iconType) {
     case 'coins':
-      return <FaCoins className="text-white text-sm" />;
+      return <FaCoins className={iconClass} />;
+    case 'wallet':
+      return <FaWallet className={iconClass} />;
     case 'comment':
-      return <FaComment className="text-white text-sm" />;
+      return <FaComment className={iconClass} />;
     case 'paperplane':
-      return <FaPaperPlane className="text-white text-sm" />;
+      return <FaPaperPlane className={iconClass} />;
     default:
-      return <span className="text-sm font-bold">∞</span>;
+      return <FaInfinity className={iconClass} />;
   }
 }
 
@@ -93,9 +111,11 @@ export default function UpgradeSubscriptionModal({ isOpen, onClose }) {
     return DEFAULT_PACKS;
   }, [config]);
 
-  const bonuses = config?.subscriptionBonuses?.length && !isLegacyPacks(config?.subscriptionPacks)
-    ? config.subscriptionBonuses
-    : DEFAULT_BONUSES;
+  const bonuses = uniqueBonusIcons(
+    config?.subscriptionBonuses?.length && !isLegacyPacks(config?.subscriptionPacks)
+      ? config.subscriptionBonuses
+      : DEFAULT_BONUSES
+  );
   const title = (!config?.subscriptionModalTitle || String(config.subscriptionModalTitle).includes('FREELY'))
     ? 'Real chemistry starts with a conversation'
     : config.subscriptionModalTitle;
@@ -112,7 +132,7 @@ export default function UpgradeSubscriptionModal({ isOpen, onClose }) {
     ? 'This is a recurring monthly subscription. You can cancel anytime in your profile settings.'
     : config.subscriptionDisclaimer;
 
-  const visiblePacks = showAllPlans ? packs : packs.slice(0, 1);
+  const visiblePacks = showAllPlans || packs.length <= 3 ? packs : packs.slice(0, 3);
   const selectedPack = packs.find((pack) => pack.plan === selectedPlan) || packs[0];
 
   if (!isOpen) return null;
@@ -122,7 +142,11 @@ export default function UpgradeSubscriptionModal({ isOpen, onClose }) {
     setError(null);
     setSubmitting(true);
     try {
-      const { data } = await axios.post('/api/credits/create-checkout-session', { plan: selectedPack.plan });
+      const returnPath = `${window.location.pathname}${window.location.search || ''}`;
+      const { data } = await axios.post('/api/credits/create-checkout-session', {
+        plan: selectedPack.plan,
+        returnPath,
+      });
       if (data?.url) {
         onClose?.();
         window.location.href = data.url;
@@ -220,7 +244,7 @@ export default function UpgradeSubscriptionModal({ isOpen, onClose }) {
               })}
             </div>
 
-            {!showAllPlans && packs.length > 1 && (
+            {!showAllPlans && packs.length > 3 && (
               <button
                 type="button"
                 onClick={() => setShowAllPlans(true)}
@@ -248,7 +272,7 @@ export default function UpgradeSubscriptionModal({ isOpen, onClose }) {
             <ul className="space-y-4">
               {bonuses.map((item, idx) => (
                 <li key={`${item.bold}-${idx}`} className="flex gap-3 items-start">
-                  <div className="flex-shrink-0 w-10 h-10 rounded-full bg-gradient-vantage flex items-center justify-center">
+                  <div className="flex-shrink-0 w-10 h-10 rounded-full bg-gradient-vantage text-white flex items-center justify-center">
                     {renderBonusIcon(item.iconType)}
                   </div>
                   <div>

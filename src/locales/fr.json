@@ -18,6 +18,7 @@
   "nav": {
     "search": "RECHERCHER",
     "inbox": "BOÎTE DE RÉCEPTION",
+    "messages": "Messages",
     "dashboard": "Tableau de bord",
     "contacts": "Contacts",
     "chatRequests": "Demandes de chat",

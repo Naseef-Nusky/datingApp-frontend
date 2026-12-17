@@ -22,6 +22,7 @@
   "nav": {
     "search": "SEARCH",
     "inbox": "INBOX",
+    "messages": "Messages",
     "dashboard": "Dashboard",
     "contacts": "Contacts",
     "chatRequests": "Chat requests",

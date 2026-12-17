@@ -18,6 +18,7 @@
   "nav": {
     "search": "SUCHEN",
     "inbox": "POSTEINGANG",
+    "messages": "Nachrichten",
     "dashboard": "Dashboard",
     "contacts": "Kontakte",
     "chatRequests": "Chat-Anfragen",

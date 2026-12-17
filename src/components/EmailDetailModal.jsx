@@ -3,12 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { FaTimes, FaEnvelope, FaUser, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
 import axios from 'axios';
 import { useInsufficientCreditsHandler } from '../hooks/useInsufficientCreditsHandler';
+import { useAuth } from '../context/AuthContext';
 
 const VIDEO_THUMBNAIL_URL = 'https://nexdatingmedia.lon1.digitaloceanspaces.com/Icons/video_thumbnail.png';
 
 const EmailDetailModal = ({ isOpen, onClose, email, onReply, user }) => {
   const navigate = useNavigate();
   const { handleInsufficientCreditsError } = useInsufficientCreditsHandler();
+  const { fetchUser } = useAuth();
   const [emailState, setEmailState] = useState(email);
   const [unlockingIndex, setUnlockingIndex] = useState(null);
   const [viewAttachmentIndex, setViewAttachmentIndex] = useState(null);
@@ -86,6 +88,7 @@ const EmailDetailModal = ({ isOpen, onClose, email, onReply, user }) => {
         next.attachments = att;
         return next;
       });
+      if (fetchUser) fetchUser();
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Failed to unlock';
       if (!handleInsufficientCreditsError(err)) {

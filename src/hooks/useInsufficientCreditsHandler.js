@@ -2,7 +2,10 @@ import { useAuth } from '../context/AuthContext';
 import { useRefillModal } from '../context/RefillModalContext';
 import { useUpgradeModal } from '../context/UpgradeModalContext';
 import { hasActiveSubscription } from '../utils/subscription';
-import { isInsufficientCreditsError } from '../utils/insufficientCredits';
+import {
+  isCreditsAccessDenied,
+  isInsufficientCreditsError,
+} from '../utils/insufficientCredits';
 
 /**
  * Opens upgrade modal when no active subscription, otherwise refill modal.
@@ -20,16 +23,8 @@ export function useInsufficientCreditsHandler() {
     }
   };
 
-  const handleInsufficientCreditsError = (error, refillOptions = {}) => {
-    if (!isInsufficientCreditsError(error)) return false;
-    handleInsufficientCredits(refillOptions);
-    return true;
-  };
-
-  /** API / socket payload: subscription required vs insufficient credits. */
-  const handleCallAccessDenied = (payload = {}) => {
+  const openCreditsAccessModal = (payload = {}, refillOptions = {}) => {
     const code = String(payload.code || '').toUpperCase();
-    // AI companions never take live calls — do not open upgrade/refill for this.
     if (code === 'AI_COMPANION_NO_CALL') {
       return false;
     }
@@ -38,9 +33,16 @@ export function useInsufficientCreditsHandler() {
       return true;
     }
     if (code === 'INSUFFICIENT_CREDITS') {
-      openRefillModal({
-        requiredCredits: payload.required ?? payload.costPerMinute,
-        balance: payload.balance,
+      handleInsufficientCredits({
+        requiredCredits:
+          refillOptions.requiredCredits ??
+          payload.required ??
+          payload.costPerMinute ??
+          payload.costPerMessage ??
+          payload.emailCost ??
+          payload.mingleCost,
+        balance: refillOptions.balance ?? payload.balance,
+        returnPath: refillOptions.returnPath,
       });
       return true;
     }
@@ -49,8 +51,15 @@ export function useInsufficientCreditsHandler() {
       payload.message.toLowerCase().includes('insufficient')
     ) {
       handleInsufficientCredits({
-        requiredCredits: payload.required ?? payload.costPerMinute,
-        balance: payload.balance,
+        requiredCredits:
+          refillOptions.requiredCredits ??
+          payload.required ??
+          payload.costPerMinute ??
+          payload.costPerMessage ??
+          payload.emailCost ??
+          payload.mingleCost,
+        balance: refillOptions.balance ?? payload.balance,
+        returnPath: refillOptions.returnPath,
       });
       return true;
     }
@@ -62,6 +71,33 @@ export function useInsufficientCreditsHandler() {
       return true;
     }
     return false;
+  };
+
+  const handleInsufficientCreditsError = (error, refillOptions = {}) => {
+    const payload = error?.response?.data;
+    if (payload && openCreditsAccessModal(payload, refillOptions)) {
+      return true;
+    }
+    if (!isInsufficientCreditsError(error) && !isCreditsAccessDenied(payload, error?.response?.status)) {
+      return false;
+    }
+    handleInsufficientCredits({
+      ...refillOptions,
+      requiredCredits:
+        refillOptions.requiredCredits ??
+        payload?.required ??
+        payload?.costPerMessage ??
+        payload?.emailCost ??
+        payload?.costPerMinute ??
+        payload?.mingleCost,
+      balance: refillOptions.balance ?? payload?.balance,
+    });
+    return true;
+  };
+
+  /** API / socket payload: subscription required vs insufficient credits. */
+  const handleCallAccessDenied = (payload = {}, refillOptions = {}) => {
+    return openCreditsAccessModal(payload, refillOptions);
   };
 
   return {

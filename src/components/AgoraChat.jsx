@@ -11,6 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import { useInsufficientCreditsHandler } from '../hooks/useInsufficientCreditsHandler';
 import { useUpgradeModal } from '../context/UpgradeModalContext';
 import { connectAppSocket } from '../utils/socketServerUrl';
+import { hasActiveSubscription } from '../utils/subscription';
 
 const VIDEO_THUMBNAIL_URL = 'https://nexdatingmedia.lon1.digitaloceanspaces.com/Icons/video_thumbnail.png';
 
@@ -29,8 +30,10 @@ const mapDbMessage = (msg) => ({
 
 const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, onOpenEmail = null }) => {
   const navigate = useNavigate();
-  const { fetchUser } = useAuth();
-  const { handleInsufficientCreditsError } = useInsufficientCreditsHandler();
+  const { user, fetchUser } = useAuth();
+  const subscribed = hasActiveSubscription(user);
+  const isTrialLocked = (msg) => Boolean(msg?.contentLocked) && !subscribed;
+  const { handleInsufficientCreditsError, handleCallAccessDenied } = useInsufficientCreditsHandler();
   const { openUpgradeModal } = useUpgradeModal();
   const [messages, setMessages] = useState([]);
   const [message, setMessage] = useState('');
@@ -293,6 +296,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
     const handleFocus = () => {
       if (userId && remoteUserId) {
         console.log('🔄 Window focused, reloading messages...');
+        fetchUser?.();
         reloadMessages();
       }
     };
@@ -305,18 +309,61 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
   useEffect(() => {
     if (!userId) return;
     const socket = connectAppSocket();
-    socket.emit('join-room', String(userId));
+    socketRef.current = socket;
+    const joinRoom = () => socket.emit('join-room', String(userId));
+    socket.on('connect', joinRoom);
+    if (socket.connected) joinRoom();
     const onRefresh = () => {
       if (remoteUserId) reloadMessages();
     };
     socket.on('new-email', onRefresh);
     socket.on('new-message', onRefresh);
+    const onSubscriptionUpdated = () => {
+      fetchUser?.();
+      if (remoteUserId) reloadMessages();
+    };
+    window.addEventListener('subscription-updated', onSubscriptionUpdated);
     return () => {
+      socket.off('connect', joinRoom);
       socket.off('new-email', onRefresh);
       socket.off('new-message', onRefresh);
       socket.disconnect();
+      if (socketRef.current === socket) socketRef.current = null;
+      window.removeEventListener('subscription-updated', onSubscriptionUpdated);
     };
   }, [userId, remoteUserId, chatId]);
+
+  const emitTypingState = (isTyping) => {
+    const socket = socketRef.current;
+    if (!socket?.connected || !userId || !remoteUserId) return;
+    socket.emit(isTyping ? 'typing' : 'stopped-typing', {
+      userId: String(userId),
+      remoteUserId: String(remoteUserId),
+    });
+  };
+
+  const handleComposerChange = (value) => {
+    setMessage(value);
+    if (!String(value || '').trim()) {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+      emitTypingState(false);
+      return;
+    }
+    emitTypingState(true);
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      emitTypingState(false);
+      typingTimeoutRef.current = null;
+    }, 2000);
+  };
+
+  useEffect(() => {
+    if (!subscribed || !remoteUserId) return;
+    reloadMessages();
+  }, [subscribed, remoteUserId]);
 
   const handleReadEmailMessage = (messageId) => {
     if (!messageId) return;
@@ -860,20 +907,22 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
           return;
         }
 
-        const msg = dbError.response?.data?.message || dbError.message || 'Failed to send message';
-        if (dbError.response?.status === 400 && msg.toLowerCase().includes('insufficient')) {
-          // Remove optimistic message because send actually failed
-          setMessages((prev) => {
-            const updated = [...prev];
-            updated.pop();
-            return updated;
-          });
-          if (!handleInsufficientCreditsError(dbError)) {
-            alert(msg);
-          }
+        setMessages((prev) => {
+          const updated = [...prev];
+          updated.pop();
+          return updated;
+        });
+        setMessage(messageText);
+        const payload = dbError.response?.data;
+        if (payload && handleCallAccessDenied(payload)) {
           return;
         }
-        // Continue anyway - try to send via Agora, but we know DB save failed
+        if (handleInsufficientCreditsError(dbError)) {
+          return;
+        }
+        const msg = dbError.response?.data?.message || dbError.message || 'Failed to send message';
+        alert(msg);
+        return;
       }
       
       // Send message via Agora (real-time delivery)
@@ -1441,7 +1490,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
     }
   };
 
-  const hasLockedReceived = messages.some((m) => m.contentLocked);
+  const hasLockedReceived = !subscribed && messages.some((m) => m.contentLocked);
 
   const renderUpgradeTrialBanner = () => {
     if (!hasLockedReceived) return null;
@@ -1479,7 +1528,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
         type="button"
         disabled={busy}
         onClick={() => {
-          if (msg.contentLocked) {
+          if (isTrialLocked(msg)) {
             openUpgradeModal();
             return;
           }
@@ -1645,7 +1694,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
       );
     }
 
-    if (msg.contentLocked) {
+    if (isTrialLocked(msg)) {
       const fullText = displayText || msg.text || '';
       return (
         <button
@@ -1887,7 +1936,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                       ) : (
                       <div
                         className={`rounded-2xl px-4 py-2.5 ${
-                          msg.contentLocked ? 'max-w-[92%] overflow-visible' : 'max-w-[70%] overflow-hidden'
+                          isTrialLocked(msg) ? 'max-w-[92%] overflow-visible' : 'max-w-[70%] overflow-hidden'
                         } ${
                           isOwn
                             ? 'bg-white text-black'
@@ -2145,31 +2194,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
               <input
                 type="text"
                 value={message}
-                onChange={(e) => {
-                  setMessage(e.target.value);
-                  // Emit typing event
-                  if (socketRef.current && socketRef.current.connected && remoteUserId) {
-                    socketRef.current.emit('typing', {
-                      userId: String(userId),
-                      remoteUserId: String(remoteUserId),
-                    });
-                    
-                    // Clear existing timeout
-                    if (typingTimeoutRef.current) {
-                      clearTimeout(typingTimeoutRef.current);
-                    }
-                    
-                    // Emit stopped typing after 2 seconds of inactivity
-                    typingTimeoutRef.current = setTimeout(() => {
-                      if (socketRef.current && socketRef.current.connected) {
-                        socketRef.current.emit('stopped-typing', {
-                          userId: String(userId),
-                          remoteUserId: String(remoteUserId),
-                        });
-                      }
-                    }, 2000);
-                  }
-                }}
+                onChange={(e) => handleComposerChange(e.target.value)}
                 onKeyPress={handleKeyPress}
                 placeholder="Type your message..."
                 className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 sm:py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent text-sm"
@@ -2340,7 +2365,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
                   ) : (
                   <div
                     className={`rounded-lg px-4 py-2 ${
-                      msg.contentLocked ? 'max-w-[92%] overflow-visible' : 'max-w-[70%] overflow-hidden'
+                      isTrialLocked(msg) ? 'max-w-[92%] overflow-visible' : 'max-w-[70%] overflow-hidden'
                     } ${
                       isOwn
                         ? 'bg-white text-black'
@@ -2385,7 +2410,7 @@ const AgoraChatComponent = ({ userId, remoteUserId, onClose, embedded = false, o
             <input
               type="text"
               value={message}
-              onChange={(e) => setMessage(e.target.value)}
+              onChange={(e) => handleComposerChange(e.target.value)}
               onKeyPress={handleKeyPress}
               placeholder="Type a message..."
               className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent"

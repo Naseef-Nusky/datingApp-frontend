@@ -58,18 +58,22 @@ export default function CreditsOfferButton({ onClick, fallbackLabel, compact = f
       type="button"
       onClick={onClick}
       className={[
-        'inline-flex items-center justify-center rounded-lg font-bold tracking-wide text-white shadow-sm transition hover:opacity-95',
+        'relative inline-flex items-center justify-center rounded-lg font-bold tracking-wide text-white shadow-sm transition hover:opacity-95',
         'bg-gradient-vantage',
+        remaining ? 'mt-1.5' : '',
         compact
-          ? remaining
-            ? 'max-w-[9.75rem] flex-col gap-0 px-1.5 py-0.5 text-[9px] leading-tight'
-            : 'px-2 py-1 text-[10px] leading-tight whitespace-nowrap'
-          : 'gap-1.5 px-4 py-2 text-sm',
+          ? 'max-w-[5.75rem] px-1.5 py-1 text-[9px] leading-[1.05] sm:max-w-none sm:px-2 sm:text-[10px]'
+          : 'px-4 py-2 text-sm',
       ].join(' ')}
     >
-      <span className={compact && remaining ? 'whitespace-nowrap' : undefined}>{label}</span>
+      <span className={compact ? 'whitespace-normal text-center' : 'whitespace-nowrap'}>{label}</span>
       {offer.enabled && remaining ? (
-        <span className={`rounded bg-black/15 px-1.5 py-0.5 font-semibold tabular-nums ${compact ? 'mt-0.5 text-[9px]' : 'ml-1 text-[11px]'}`}>
+        <span
+          className={[
+            'absolute -top-2 right-0 z-10 rounded-full bg-[#F8E7A1] px-1.5 py-0.5 font-bold tabular-nums leading-none text-[#5A2D8A] shadow-sm',
+            compact ? 'text-[8px]' : 'text-[10px]',
+          ].join(' ')}
+        >
           {remaining}
         </span>
       ) : null}

@@ -24,6 +24,7 @@ import { useUpgradeModal } from '../context/UpgradeModalContext';
 import { useLanguage } from '../context/LanguageContext';
 import { hasActiveSubscription } from '../utils/subscription';
 import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
+import { markTypingUser, clearTypingUser } from '../utils/typingUsers';
 import {
   mapChatRequestFromApi,
   enrichChatRequestsWithProfiles,
@@ -60,6 +61,8 @@ const Header = () => {
   const [showGuestMenu, setShowGuestMenu] = useState(false);
   const [contacts, setContacts] = useState([]);
   const [chatRequests, setChatRequests] = useState([]);
+  const [typingUsers, setTypingUsers] = useState(new Set());
+  const typingTimeoutsRef = useRef({});
   const [showChatRequestTeaser, setShowChatRequestTeaser] = useState(false);
   const [chatRequestTeaserProgress, setChatRequestTeaserProgress] = useState(0);
   const [dismissedChatRequestKey, setDismissedChatRequestKey] = useState(null);
@@ -99,7 +102,8 @@ const Header = () => {
     const socket = connectAppSocket();
     socketRef.current = socket;
     socket.emit('join-room', String(user.id));
-    socket.on('new-message', () => {
+    socket.on('new-message', (data) => {
+      if (data?.senderId) clearTypingUser(setTypingUsers, typingTimeoutsRef, data.senderId);
       fetchContacts();
     });
     socket.on('contact-update', () => {
@@ -108,6 +112,16 @@ const Header = () => {
     });
     socket.on('new-chat-request', () => {
       fetchChatRequests();
+    });
+    socket.on('user-typing', (data) => {
+      if (data.userId && data.userId !== String(user.id)) {
+        markTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
+      }
+    });
+    socket.on('user-stopped-typing', (data) => {
+      if (data.userId && data.userId !== String(user.id)) {
+        clearTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
+      }
     });
     return () => {
       socket.disconnect();
@@ -360,6 +374,13 @@ const Header = () => {
 
   const onRegistrationWizard = isRegistrationRoute(location.pathname);
 
+  useEffect(() => {
+    const showBottomNav = Boolean(user) && !onRegistrationWizard;
+    if (!showBottomNav) return undefined;
+    document.body.classList.add('has-mobile-bottom-nav');
+    return () => document.body.classList.remove('has-mobile-bottom-nav');
+  }, [user, onRegistrationWizard]);
+
   if (user && onRegistrationWizard) {
     return (
       <header className="bg-nex-blue shadow-md sticky top-0 z-50 pt-[env(safe-area-inset-top,0px)]">
@@ -370,23 +391,32 @@ const Header = () => {
     );
   }
 
+  const inboxActive = location.pathname.startsWith('/inbox');
+  const profileActive = location.pathname.startsWith('/profile/me');
+  const unreadContacts = contacts.filter((c) => c.unreadCount > 0).length;
+  const tabClass = (active) =>
+    `flex items-center justify-center min-w-0 px-1 h-full transition ${
+      active ? 'text-[#E97672]' : 'text-white/85'
+    }`;
+
   return (
-    <header className="bg-nex-blue shadow-md sticky top-0 z-50 pt-[env(safe-area-inset-top,0px)]">
-      <div className="container mx-auto px-2 sm:px-4 py-2 sm:py-3">
-        <div className="flex items-center justify-between">
+    <>
+    <header className="bg-nex-blue shadow-md sticky top-0 z-50 overflow-x-clip pt-[env(safe-area-inset-top,0px)]">
+      <div className="w-full px-[max(0.5rem,env(safe-area-inset-left,0px))] pr-[max(0.5rem,env(safe-area-inset-right,0px))] sm:px-4 py-2 sm:py-3">
+        <div className="flex items-center justify-between gap-1 sm:gap-2 min-w-0">
           {/* Logo - Hidden on mobile, show on larger screens */}
-          <Link to="/dashboard" className="hidden sm:block">
+          <Link to="/dashboard" className="hidden sm:block shrink-0">
             <Logo />
           </Link>
 
           {/* Mobile Logo - Smaller version */}
-          <Link to="/dashboard" className="sm:hidden">
-            <Logo />
+          <Link to="/dashboard" className="sm:hidden shrink min-w-0">
+            <Logo className="h-8 w-auto max-w-[4.75rem] object-contain" />
           </Link>
 
           {/* Navigation */}
           {user && (
-            <nav className="flex items-center space-x-2 sm:space-x-4 lg:space-x-6">
+            <nav className="flex min-w-0 flex-1 items-center justify-end space-x-2 sm:space-x-4 lg:space-x-6">
               {/* Desktop Navigation */}
               <div className="hidden lg:flex items-center space-x-6">
                 <div className="relative">
@@ -449,50 +479,17 @@ const Header = () => {
                 )}
               </div>
 
-              {/* Mobile Navigation - Icons only */}
-              <div className="flex lg:hidden items-center space-x-2 sm:space-x-3">
-                {/* 1. Search Icon */}
-                <div className="relative">
-                  <button
-                    onClick={() => setShowSearchModal(!showSearchModal)}
-                    className="text-white hover:text-nex-orange transition p-1.5 sm:p-2"
-                  >
-                    <FaSearch className="text-lg sm:text-xl" />
-                  </button>
-                  
-                  {/* Search Dropdown */}
-                  <SearchFilterModal
-                    isOpen={showSearchModal}
-                    onClose={() => setShowSearchModal(false)}
-                    onApplyFilters={applySearchFilters}
-                  />
-                </div>
-
-                {/* 2. Chat/Messages Icon - Opens My Contacts Modal */}
-                <button
-                  onClick={() => {
-                    fetchContacts();
-                    setShowContactsModal(true);
-                  }}
-                  className="relative text-white hover:text-nex-orange transition p-1.5 sm:p-2"
-                >
-                  <FaComments className="text-lg sm:text-xl" />
-                  {contacts.filter(c => c.unreadCount > 0).length > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-5 h-4 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center font-bold px-1">
-                      {contacts.filter(c => c.unreadCount > 0).length > 9 ? '9+' : contacts.filter(c => c.unreadCount > 0).length}
-                    </span>
-                  )}
-                </button>
-
-                {/* 3. Notifications/Bell Icon - Opens Chat Requests Modal */}
+              {/* Mobile header: alerts and offer stay at the top */}
+              <div className="flex lg:hidden min-w-0 items-center gap-0.5 sm:gap-2">
                 <button
                   onClick={() => {
                     fetchChatRequests();
                     setShowChatRequestsModal(true);
                   }}
-                  className="relative text-white hover:text-nex-orange transition p-1.5 sm:p-2"
+                  className="relative shrink-0 text-white hover:text-nex-orange transition p-1 sm:p-2"
+                  aria-label={t('nav.chatRequests')}
                 >
-                  <FaBell className="text-lg sm:text-xl" />
+                  <FaBell className="text-base sm:text-xl" />
                   {chatRequests.length > 0 && (
                     <span className="absolute -top-0.5 -right-0.5 w-5 h-4 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center font-bold px-1">
                       {chatRequests.length > 9 ? '9+' : chatRequests.length}
@@ -500,16 +497,6 @@ const Header = () => {
                   )}
                 </button>
 
-                {/* 4. Inbox/Email Icon */}
-                <Link
-                  to="/inbox"
-                  className="relative text-white hover:text-nex-orange transition p-1.5 sm:p-2"
-                >
-                  <FaEnvelope className="text-lg sm:text-xl" />
-                  <span className="absolute top-0 right-0 w-2 h-2 bg-red-500 rounded-full"></span>
-                </Link>
-
-                {/* 5. Upgrade/Refill Account Icon - opens appropriate modal (hidden for streamers/talents) */}
                 {!(user.userType === 'streamer' || user.userType === 'talent') && (
                   <CreditsOfferButton
                     compact
@@ -517,14 +504,6 @@ const Header = () => {
                     fallbackLabel={hasActiveSubscription(user) ? t('common.refillAccount') : t('common.upgradeAccount')}
                   />
                 )}
-
-                {/* Profile Dropdown */}
-                <ProfileDropdown
-                  onOpenSettings={() => setShowSettingsModal(true)}
-                  onOpenPresents={handleOpenPresents}
-                  onOpenAbout={() => setShowAboutModal(true)}
-                  onOpenHelp={() => setShowHelpCenterModal(true)}
-                />
               </div>
 
               {/* Desktop Profile Dropdown */}
@@ -572,7 +551,7 @@ const Header = () => {
       {latestPendingChatRequest &&
         showChatRequestTeaser &&
         latestPendingChatRequestKey !== dismissedChatRequestKey && (
-          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] px-2 sm:px-0 pointer-events-none">
+          <div className="fixed bottom-[calc(1rem+var(--mobile-bottom-nav,0px))] lg:bottom-4 left-1/2 -translate-x-1/2 z-[60] px-2 sm:px-0 pointer-events-none">
             <div className="w-[275px] sm:w-[300px] rounded-xl shadow-2xl overflow-hidden border border-gray-200 pointer-events-auto bg-white">
               <div className="h-60 sm:h-72 w-full overflow-hidden relative">
                 {latestPendingChatRequest.avatar ? (
@@ -660,7 +639,7 @@ const Header = () => {
               <ContactsSidebar
                 contacts={contacts}
                 chatRequests={chatRequests}
-                typingUsers={new Set()}
+                typingUsers={typingUsers}
                 onContactClick={(contact) => {
                   if (contact.id) {
                     navigate(`/profile/${contact.id}`, { state: { openChat: true } });
@@ -813,6 +792,71 @@ const Header = () => {
       />
 
     </header>
+
+      {user && (
+        <nav
+          className="lg:hidden fixed bottom-0 inset-x-0 z-[45] bg-nex-blue border-t border-white/10 pb-[env(safe-area-inset-bottom,0px)]"
+          aria-label="Mobile navigation"
+        >
+          <div className="grid grid-cols-4 h-14 px-[max(0.25rem,env(safe-area-inset-left,0px))] pr-[max(0.25rem,env(safe-area-inset-right,0px))]">
+            <button
+              type="button"
+              onClick={() => setShowSearchModal((open) => !open)}
+              className={tabClass(showSearchModal)}
+              aria-label={t('nav.search')}
+            >
+              <FaSearch className="text-xl" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                fetchContacts();
+                setShowContactsModal(true);
+              }}
+              className={`relative ${tabClass(showContactsModal)}`}
+              aria-label={t('nav.messages')}
+            >
+              <span className="relative">
+                <FaComments className="text-xl" />
+                {unreadContacts > 0 && (
+                  <span className="absolute -top-1.5 -right-2 min-w-[1rem] h-4 px-1 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center font-bold">
+                    {unreadContacts > 9 ? '9+' : unreadContacts}
+                  </span>
+                )}
+              </span>
+            </button>
+
+            <Link
+              to="/inbox"
+              className={`relative ${tabClass(inboxActive)}`}
+              aria-label={t('nav.inbox')}
+            >
+              <span className="relative">
+                <FaEnvelope className="text-xl" />
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-red-500 rounded-full" />
+              </span>
+            </Link>
+
+            <div className={`relative ${tabClass(profileActive)}`}>
+              <ProfileDropdown
+                compact
+                fullScreen
+                onOpenSettings={() => setShowSettingsModal(true)}
+                onOpenPresents={handleOpenPresents}
+                onOpenAbout={() => setShowAboutModal(true)}
+                onOpenHelp={() => setShowHelpCenterModal(true)}
+              />
+            </div>
+          </div>
+          <SearchFilterModal
+            isOpen={showSearchModal}
+            onClose={() => setShowSearchModal(false)}
+            onApplyFilters={applySearchFilters}
+          />
+        </nav>
+      )}
+    </>
   );
 };
 

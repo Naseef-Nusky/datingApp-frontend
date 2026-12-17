@@ -14,6 +14,7 @@ import {
   acceptChatRequestAndNavigate,
 } from '../utils/chatRequests';
 import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
+import { markTypingUser, clearTypingUser } from '../utils/typingUsers';
 
 const Inbox = () => {
   const navigate = useNavigate();
@@ -33,6 +34,7 @@ const Inbox = () => {
   const [chatRequests, setChatRequests] = useState([]);
   const [showLessChatRequests, setShowLessChatRequests] = useState(false);
   const [typingUsers, setTypingUsers] = useState(new Set()); // Track which users are typing
+  const typingTimeoutsRef = useRef({});
   const socketRef = useRef(null);
 
   // Translate page when Inbox loads (for non-English: Settings, dropdown, Inbox, all)
@@ -139,31 +141,21 @@ const Inbox = () => {
         console.log('👥 [INBOX] Contact update received:', data);
         fetchContacts();
       });
-      socket.on('new-message', () => {
+      socket.on('new-message', (data) => {
+        if (data?.senderId) clearTypingUser(setTypingUsers, typingTimeoutsRef, data.senderId);
         fetchContacts();
       });
 
       // Listen for typing events
       socket.on('user-typing', (data) => {
         if (data.userId && data.userId !== String(user.id)) {
-          setTypingUsers(prev => new Set([...prev, data.userId]));
-          setTimeout(() => {
-            setTypingUsers(prev => {
-              const newSet = new Set(prev);
-              newSet.delete(data.userId);
-              return newSet;
-            });
-          }, 3000);
+          markTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
         }
       });
 
       socket.on('user-stopped-typing', (data) => {
         if (data.userId && data.userId !== String(user.id)) {
-          setTypingUsers(prev => {
-            const newSet = new Set(prev);
-            newSet.delete(data.userId);
-            return newSet;
-          });
+          clearTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
         }
       });
 
@@ -398,7 +390,7 @@ const Inbox = () => {
   return (
     <div className="min-h-screen bg-white">
       <div className="container mx-auto px-2 sm:px-4 max-w-6xl">
-        <div className="flex h-[calc(100*var(--vh)-64px)]">
+        <div className="flex h-[calc(100*var(--vh)-64px-var(--mobile-bottom-nav,0px))]">
            {/* Main Inbox Area */}
            <div className="flex-1 flex flex-col overflow-hidden">
           {/* Filter Tabs */}

@@ -22,8 +22,7 @@ const DEFAULT_OFFER = {
 
 function isLegacyPacks(packs) {
   const ids = (packs || []).map((pack) => String(pack?.id || ''));
-  const prices = (packs || []).map((pack) => Number(pack?.price));
-  return ids.includes('p50') || ids.includes('p160') || prices.includes(16) || prices.includes(39);
+  return ids.includes('p50') || ids.includes('p160');
 }
 
 function money(value) {

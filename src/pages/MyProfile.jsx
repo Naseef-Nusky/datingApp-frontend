@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useRefillModal } from '../context/RefillModalContext';
 import { useUpgradeModal } from '../context/UpgradeModalContext';
+import { hasActiveSubscription } from '../utils/subscription';
 import axios from 'axios';
 import { connectAppSocket } from '../utils/socketServerUrl';
 import { FaEdit, FaCamera, FaHeart, FaGift, FaUmbrellaBeach, FaCar, FaBicycle, FaBook, FaCampground, FaUtensils, FaCompactDisc, FaShip, FaShoppingCart, FaGamepad, FaPalette, FaHockeyPuck, FaFilm, FaLandmark, FaMusic, FaLeaf, FaGlassMartiniAlt, FaFish, FaTv, FaPrayingHands, FaSwimmer, FaSearch, FaVolumeUp, FaChevronDown, FaTimes, FaLock, FaUnlock, FaMapMarkerAlt } from 'react-icons/fa';
@@ -17,6 +18,7 @@ import {
   acceptChatRequestAndNavigate,
 } from '../utils/chatRequests';
 import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
+import { markTypingUser, clearTypingUser } from '../utils/typingUsers';
 
 const MyProfile = () => {
   const { user, fetchUser } = useAuth();
@@ -29,6 +31,7 @@ const MyProfile = () => {
   const [chatRequests, setChatRequests] = useState([]);
   const [showLessChatRequests, setShowLessChatRequests] = useState(false);
   const [typingUsers, setTypingUsers] = useState(new Set());
+  const typingTimeoutsRef = useRef({});
   const [uploadingProfilePhoto, setUploadingProfilePhoto] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingAdditionalPhoto, setUploadingAdditionalPhoto] = useState(false);
@@ -103,7 +106,8 @@ const MyProfile = () => {
     const socket = connectAppSocket();
     socketRef.current = socket;
     socket.emit('join-room', String(user.id));
-    socket.on('new-message', () => {
+    socket.on('new-message', (data) => {
+      if (data?.senderId) clearTypingUser(setTypingUsers, typingTimeoutsRef, data.senderId);
       fetchContacts();
     });
     socket.on('contact-update', () => {
@@ -115,23 +119,12 @@ const MyProfile = () => {
     });
     socket.on('user-typing', (data) => {
       if (data.userId && data.userId !== String(user.id)) {
-        setTypingUsers((prev) => new Set([...prev, data.userId]));
-        setTimeout(() => {
-          setTypingUsers((prev) => {
-            const next = new Set(prev);
-            next.delete(data.userId);
-            return next;
-          });
-        }, 3000);
+        markTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
       }
     });
     socket.on('user-stopped-typing', (data) => {
       if (data.userId && data.userId !== String(user.id)) {
-        setTypingUsers((prev) => {
-          const next = new Set(prev);
-          next.delete(data.userId);
-          return next;
-        });
+        clearTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
       }
     });
     return () => {
@@ -782,8 +775,8 @@ const MyProfile = () => {
     <div className="min-h-screen bg-gray-50">
       <div className="flex flex-col lg:flex-row">
         {/* Main Content */}
-        <div className="flex-1 overflow-visible lg:mr-80">
-          <div className="max-w-6xl mx-auto px-2 sm:px-4 lg:px-6">
+        <div className="flex-1 min-w-0 overflow-visible lg:mr-80">
+          <div className="w-full px-2 sm:px-4 lg:px-6">
             {/* Cover Photo Banner - overflow-visible so profile image can extend below */}
             <div className="relative h-48 sm:h-64 lg:h-80 rounded-b-2xl">
               {/* Background layer only - clipped to rounded banner */}
@@ -838,18 +831,6 @@ const MyProfile = () => {
                   </label>
                 </div>
 
-                {/* Bottom Right - Credits (hide for streamers/talents) */}
-                {!isStreamer && (
-                  <div className="absolute bottom-2 right-2 sm:bottom-4 sm:right-4 lg:bottom-4 lg:right-6 z-10">
-                    <button
-                      onClick={openRefillModal}
-                      className="bg-black bg-opacity-70 text-white px-3 py-1 sm:px-6 sm:py-2 text-xs sm:text-sm rounded hover:bg-opacity-90 transition font-semibold"
-                    >
-                      {user?.credits ?? 0} CREDITS - REFILL
-                    </button>
-                  </div>
-                )}
-
                 {/* Profile Picture - Left Side, Overlapping Bottom */}
                 <div className="absolute bottom-0 left-2 sm:left-4 lg:left-6 transform translate-y-1/2 z-20">
                   <div className="relative">
@@ -894,7 +875,7 @@ const MyProfile = () => {
                 </div>
 
                 {/* Name, Age, and ID - Right of Profile Picture, Overlaid on Cover */}
-                <div className="absolute bottom-2 sm:bottom-4 lg:bottom-8 left-28 sm:left-36 md:left-40 lg:left-64 z-10 max-w-[calc(100%-120px)] sm:max-w-[calc(100%-160px)] md:max-w-none">
+                <div className="absolute bottom-11 sm:bottom-4 lg:bottom-8 left-28 sm:left-36 md:left-40 lg:left-64 z-10 max-w-[calc(100%-8rem)] sm:max-w-[calc(100%-160px)] md:max-w-none">
                   <div className="flex items-center space-x-1 sm:space-x-2 mb-1 sm:mb-2 flex-wrap">
                     <h1 className="text-base sm:text-lg md:text-xl lg:text-3xl font-bold text-white truncate">
                       {profile.firstName}
@@ -914,11 +895,24 @@ const MyProfile = () => {
                 </div>
               </div>
             </div>
+
+              {/* Credits button sits on the cover, bottom right, after the cover image */}
+              {!isStreamer && (
+                <div className="absolute bottom-2 right-2 sm:bottom-4 sm:right-4 lg:bottom-4 lg:right-6 z-30 max-w-[calc(100%-1rem)]">
+                  <button
+                    type="button"
+                    onClick={() => (hasActiveSubscription(user) ? openRefillModal() : openUpgradeModal())}
+                    className="max-w-full bg-black bg-opacity-70 text-white px-2 py-1 sm:px-6 sm:py-2 text-[10px] sm:text-sm leading-tight rounded hover:bg-opacity-90 transition font-semibold whitespace-nowrap"
+                  >
+                    {user?.credits ?? 0} CREDITS - {hasActiveSubscription(user) ? 'REFILL' : 'UPGRADE'}
+                  </button>
+                </div>
+              )}
           </div>
           </div>
 
           {/* Main Content Sections - Container */}
-          <div className="container mx-auto px-2 sm:px-4 lg:px-6 py-4 sm:py-6 lg:py-8 max-w-6xl">
+          <div className="w-full px-2 sm:px-4 lg:px-6 py-4 sm:py-6 lg:py-8">
             {/* A Few Words About Myself */}
             <div className="bg-white rounded-lg shadow-md p-4 sm:p-6 mb-4 sm:mb-6 mt-12 sm:mt-16 lg:mt-24">
               <div className="flex items-center justify-between mb-3 sm:mb-4">
@@ -1349,7 +1343,7 @@ const MyProfile = () => {
         </div>
 
         {/* Right Sidebar */}
-        <div className="hidden lg:block w-80 bg-white border-l border-gray-200 h-screen sticky top-0 overflow-y-auto flex flex-col">
+        <div className="hidden lg:flex flex-col w-80 bg-white border-l border-gray-200 h-screen fixed right-0 top-16 overflow-y-auto z-40">
           <ContactsSidebar
             contacts={contacts}
             chatRequests={chatRequests}
@@ -1916,8 +1910,8 @@ const MyProfile = () => {
       )}
 
       {/* Footer */}
-      <footer className="bg-gray-800 text-white py-4 sm:py-6 mt-6 sm:mt-12">
-        <div className="container mx-auto px-2 sm:px-4 text-center text-xs sm:text-sm">
+      <footer className="bg-gray-800 text-white py-4 sm:py-6 mt-6 sm:mt-12 lg:mr-80">
+        <div className="w-full px-2 sm:px-4 text-center text-xs sm:text-sm">
           <p className="mb-1 sm:mb-2">Copyright Vantage Dating {new Date().getFullYear()}. All rights reserved.</p>
         </div>
       </footer>

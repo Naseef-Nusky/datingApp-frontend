@@ -20,6 +20,7 @@ import VerifiedBadge from '../components/VerifiedBadge';
 import { appendBrowseGenderQuery } from '../utils/browseGenderFilter';
 import StreamerMemberFilter from '../components/StreamerMemberFilter';
 import { loadContactsSidebarData } from '../utils/mapConversationsToContacts';
+import { markTypingUser, clearTypingUser } from '../utils/typingUsers';
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -32,6 +33,7 @@ const Dashboard = () => {
   const [chatRequests, setChatRequests] = useState([]);
   const [showLessChatRequests, setShowLessChatRequests] = useState(false);
   const [typingUsers, setTypingUsers] = useState(new Set()); // Track which users are typing
+  const typingTimeoutsRef = useRef({});
   /** Streamer/talent: main grid filter — all | online | offline */
   const [streamerUserFilter, setStreamerUserFilter] = useState('all');
   const [streamerNameSearch, setStreamerNameSearch] = useState('');
@@ -73,26 +75,8 @@ const Dashboard = () => {
     const params = new URLSearchParams(location.search);
     const sessionId = params.get('session_id');
     const apiUrl = import.meta.env.VITE_API_URL || '';
-    const upgradeSuccess = params.get('upgrade') === 'success';
     const refillSuccess = params.get('refill') === 'success';
 
-    if (upgradeSuccess && sessionId) {
-      const key = `upgrade-${sessionId}`;
-      if (paymentSuccessHandledRef.current === key) return;
-      paymentSuccessHandledRef.current = key;
-      window.history.replaceState({}, '', location.pathname);
-      axios.post(`${apiUrl}/api/credits/confirm-payment`, { session_id: sessionId })
-        .then(() => {
-          fetchUser();
-          alert(t('dashboard.paymentSuccess'));
-        })
-        .catch((err) => {
-          paymentSuccessHandledRef.current = null;
-          const msg = err.response?.data?.message || 'Could not confirm payment. Credits may still be applied.';
-          alert(msg);
-        });
-      return;
-    }
     if (refillSuccess && sessionId) {
       const key = `refill-${sessionId}`;
       if (paymentSuccessHandledRef.current === key) return;
@@ -165,6 +149,7 @@ const Dashboard = () => {
       // Listen for new messages
       socket.on('new-message', (data) => {
         console.log('💬 New message received:', data);
+        if (data?.senderId) clearTypingUser(setTypingUsers, typingTimeoutsRef, data.senderId);
         // Refresh contacts to update last message
         fetchContacts();
       });
@@ -172,24 +157,13 @@ const Dashboard = () => {
       // Listen for typing events
       socket.on('user-typing', (data) => {
         if (data.userId && data.userId !== String(user.id)) {
-          setTypingUsers(prev => new Set([...prev, data.userId]));
-          setTimeout(() => {
-            setTypingUsers(prev => {
-              const newSet = new Set(prev);
-              newSet.delete(data.userId);
-              return newSet;
-            });
-          }, 3000);
+          markTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
         }
       });
 
       socket.on('user-stopped-typing', (data) => {
         if (data.userId && data.userId !== String(user.id)) {
-          setTypingUsers(prev => {
-            const newSet = new Set(prev);
-            newSet.delete(data.userId);
-            return newSet;
-          });
+          clearTypingUser(setTypingUsers, typingTimeoutsRef, data.userId);
         }
       });
 

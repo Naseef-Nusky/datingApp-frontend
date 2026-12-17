@@ -18,6 +18,7 @@
   "nav": {
     "search": "BUSCAR",
     "inbox": "BANDEJA",
+    "messages": "Mensajes",
     "dashboard": "Panel",
     "contacts": "Contactos",
     "chatRequests": "Solicitudes de chat",
