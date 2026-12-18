@@ -67,6 +67,7 @@ export default function LandingHero({ backgroundImage = "/hero-modern.jpg" }) {
   const openLoginPopup = () => {
     setLoginError('');
     setMagicSentEmail('');
+    setResetSentEmail('');
     setLoginMode('magic');
     setShowLoginPopup(true);
   };
@@ -192,8 +193,12 @@ export default function LandingHero({ backgroundImage = "/hero-modern.jpg" }) {
       await axios.post('/api/auth/password-reset', { email: emailTrimmed });
       setResetSentEmail(emailTrimmed);
       setLoginError('');
+      setLoginMode('resetSent');
     } catch (err) {
-      setLoginError(err.response?.data?.message || 'Failed to send reset instructions. Please try again.');
+      setLoginError(
+        err.response?.data?.message ||
+          'Failed to send reset instructions. Please try again.'
+      );
     } finally {
       setLoginLoading(false);
     }
@@ -479,6 +484,29 @@ export default function LandingHero({ backgroundImage = "/hero-modern.jpg" }) {
                         </button>
                       </p>
                     </form>
+                  ) : loginMode === 'resetSent' ? (
+                    <div className="space-y-3 text-center">
+                      <p className="text-xs text-gray-600">
+                        If an account exists for{' '}
+                        <span className="font-semibold break-all">{resetSentEmail}</span>, we sent password reset instructions.
+                        Check your inbox and spam folder.
+                      </p>
+                      <button
+                        type="button"
+                        className="w-full py-2.5 rounded-lg text-white text-sm font-semibold transition hover:opacity-90"
+                        style={{ background: 'linear-gradient(to right, #5A2D8A, #B5458F, #E97672)' }}
+                        onClick={() => openEmailInbox(resetSentEmail)}
+                      >
+                        {getCheckInboxButtonLabel(resetSentEmail)}
+                      </button>
+                      <button
+                        type="button"
+                        className="block w-full text-center py-2.5 rounded-lg border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
+                        onClick={() => { setLoginError(''); setResetSentEmail(''); setLoginMode('password'); }}
+                      >
+                        SIGN IN
+                      </button>
+                    </div>
                   ) : (
                     <form onSubmit={handleForgotPassword} className="space-y-3">
                       <p className="text-xs text-gray-500">
@@ -989,6 +1017,29 @@ export default function LandingHero({ backgroundImage = "/hero-modern.jpg" }) {
                   </button>
                 </p>
               </form>
+            ) : loginMode === 'resetSent' ? (
+              <div className="space-y-3 text-center">
+                <p className="text-xs text-gray-600">
+                  If an account exists for{' '}
+                  <span className="font-semibold break-all">{resetSentEmail}</span>, we sent password reset instructions.
+                  Check your inbox and spam folder.
+                </p>
+                <button
+                  type="button"
+                  className="w-full py-3 rounded-xl text-white text-sm font-semibold transition hover:opacity-90"
+                  style={{ background: 'linear-gradient(to right, #5A2D8A, #B5458F, #E97672)' }}
+                  onClick={() => openEmailInbox(resetSentEmail)}
+                >
+                  {getCheckInboxButtonLabel(resetSentEmail)}
+                </button>
+                <button
+                  type="button"
+                  className="block w-full text-center py-3 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 transition"
+                  onClick={() => { setLoginError(''); setResetSentEmail(''); setLoginMode('password'); }}
+                >
+                  SIGN IN
+                </button>
+              </div>
             ) : (
               <form onSubmit={handleForgotPassword} className="space-y-3">
                 <p className="text-xs text-gray-500 mb-1">

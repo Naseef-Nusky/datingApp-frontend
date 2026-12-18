@@ -17,6 +17,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import SignupEmail from './pages/SignupEmail';
 import CheckEmail from './pages/CheckEmail';
+import ResetPassword from './pages/ResetPassword';
 import LoginCallback from './pages/LoginCallback';
 import GoogleCallback from './pages/GoogleCallback';
 import Dashboard from './pages/Dashboard';
@@ -144,6 +145,7 @@ function AppShell() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/reset-password/:token" element={<ResetPassword />} />
           <Route path="/terms" element={<TermsOfUseModal asPage />} />
           <Route path="/privacy" element={<PrivacyPolicyModal asPage />} />
           <Route path="/refund" element={<RefundPolicyModal asPage />} />
